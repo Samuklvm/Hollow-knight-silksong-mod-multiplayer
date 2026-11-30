@@ -24,6 +24,7 @@ public sealed partial class Dupla {
     readonly Dictionary<SaveSlotButton,Text> captions=new Dictionary<SaveSlotButton,Text>();
     readonly Dictionary<int,string> displayedBindings=new Dictionary<int,string>();
     readonly Dictionary<Text,string> originalEmpty=new Dictionary<Text,string>();
+    readonly Dictionary<Text,bool> nativeEmptyVisibility=new Dictionary<Text,bool>();
     static void ProfileMenuOpening(){
         if(!d.openingDuoSlots){d.LeavePage();d.wantedNew=false;d.focusedSlot=-1;}
     }
@@ -88,6 +89,8 @@ public sealed partial class Dupla {
         profileTitle=null;
         foreach(var item in originalEmpty)if(item.Key)item.Key.text=item.Value;
         originalEmpty.Clear();
+        foreach(var item in nativeEmptyVisibility)if(item.Key)item.Key.enabled=item.Value;
+        nativeEmptyVisibility.Clear();
         foreach(var caption in captions.Values)if(caption){var band=caption.transform.parent.gameObject;band.SetActive(false);Destroy(band);}
         captions.Clear();displayedBindings.Clear();
     }
@@ -122,7 +125,7 @@ public sealed partial class Dupla {
         var child=new GameObject("Nome",typeof(RectTransform),typeof(CanvasRenderer),typeof(Text));var label=(RectTransform)child.transform;
         label.SetParent(r,false);label.anchorMin=Vector2.zero;label.anchorMax=Vector2.one;label.offsetMin=new Vector2(5,1);label.offsetMax=new Vector2(-5,-1);
         text=child.GetComponent<Text>();text.font=modelText.font;text.fontStyle=modelText.fontStyle;text.material=modelText.material;
-        text.alignment=TextAnchor.MiddleCenter;text.supportRichText=false;text.raycastTarget=false;text.resizeTextForBestFit=true;
+        text.lineSpacing=1.18f;text.alignment=TextAnchor.MiddleCenter;text.supportRichText=false;text.raycastTarget=false;text.resizeTextForBestFit=true;
         text.resizeTextMinSize=10;text.resizeTextMaxSize=Mathf.Clamp(modelText.fontSize-4,16,23);text.fontSize=text.resizeTextMaxSize;
         captions[card]=text;return text;
     }
@@ -150,21 +153,29 @@ public sealed partial class Dupla {
                 if(number){if(!originalEmpty.ContainsKey(number))originalEmpty[number]=number.text;number.text=ordinal+".";}
             }
             bool empty=state=="Empty";
-            if(card.newGameText && empty){
-                var native=card.newGameText.GetComponentInChildren<Text>(true);
-                if(native){
-                    if(!originalEmpty.ContainsKey(native))originalEmpty[native]=native.text;
-                    string caption=tag!=""?L("Campanha vinculada"):together?(Host()?L("Nova dupla"):L("Aguardando confirmação")):lobby.IsValid()?L("Convidar"):L("Criar sala");
-                    if(native.text!=caption)native.text=caption;
+            if(empty && card.newGameText){
+                foreach(var native in card.newGameText.GetComponentsInChildren<Text>(true)){
+                    if(!nativeEmptyVisibility.ContainsKey(native))nativeEmptyVisibility[native]=native.enabled;
+                    native.enabled=false;
                 }
             }
-            bool visible=!empty && state=="LoadedStats";
-            Text label;if(!visible){
+            Text label;
+            if(!empty && state!="LoadedStats"){
                 if(captions.TryGetValue(card,out label) && label)label.transform.parent.gameObject.SetActive(false);
                 continue;
             }
-            label=CardCaption(card);label.transform.parent.gameObject.SetActive(true);
-            string value=tag.Length==0?L("Vínculo indisponível"):PartnerOnCard(tag)+"\n"+(together && tag.StartsWith(pairHere+".",StringComparison.Ordinal)?L("Dupla conectada"):L("Dupla ausente"));
+            label=CardCaption(card);
+            var band=(RectTransform)label.transform.parent;
+            band.gameObject.SetActive(true);
+            band.anchorMin=new Vector2(.075f,empty?.35f:.23f);
+            band.anchorMax=new Vector2(.925f,empty?.65f:.40f);
+            band.GetComponent<Image>().color=new Color(.035f,.044f,.060f,empty?0:.56f);
+            string value;
+            if(empty){
+                value=tag!=""?L("Arquivo da campanha ausente"):together?(Host()?L("Nova dupla"):L("Aguardando confirmação")):lobby.IsValid()?L("Convidar"):L("Criar sala");
+            }else{
+                value=tag.Length==0?L("Vínculo indisponível"):PartnerOnCard(tag)+"\n"+(together && tag.StartsWith(pairHere+".",StringComparison.Ordinal)?L("Dupla conectada"):L("Dupla ausente"));
+            }
             if(label.text!=value)label.text=value;
         }
     }
@@ -175,6 +186,7 @@ public sealed partial class Dupla {
         if(state=="NotStarted" || state=="OperationInProgress")return false;
         if(state!="Empty" && state!="LoadedStats")return true;
         string tag=d.Binding(__instance.SaveSlotIndex);
+        if(state=="Empty" && tag!=""){d.Tell("Arquivo da campanha ausente");return false;}
         if(state=="Empty" && !Virtual(__instance.SaveSlotIndex)){d.Tell("Use um espaço livre da campanha em dupla.");return false;}
         if(state=="LoadedStats" && tag==""){d.Tell("Este perfil é solo. Escolha um espaço vazio para criar uma campanha.");return false;}
         if(!d.IdentitySafe()){
@@ -191,6 +203,9 @@ public sealed partial class Dupla {
     static readonly Dictionary<string,string[]> words=new Dictionary<string,string[]>(StringComparer.Ordinal){
         {"Campanhas em dupla",new string[]{"Campanhas cooperativas","Co-op campaigns","Campagnes coopératives","Campagne cooperative","Koop-Kampagnen","Campañas cooperativas","協力キャンペーン","협동 캠페인","Совместные кампании","合作战役","合作戰役"}},
         {"Correção na instalação e na atualização da campanha",new string[]{"Correção na instalação e na atualização da campanha","Fixed campaign installation and updates","Installation et mise à jour de la campagne corrigées","Corretta l’installazione e l’aggiornamento della campagna","Installation und Aktualisierung der Kampagne korrigiert","Corregidas la instalación y la actualización de la campaña","キャンペーンのインストールと更新を修正","캠페인 설치 및 업데이트 오류 수정","Исправлены установка и обновление кампании","修复战役安装和更新问题","修正戰役安裝與更新問題"}},
+        {"Arquivo da campanha ausente",new string[]{"Arquivo da campanha ausente","Campaign file missing","Fichier de campagne manquant","File della campagna mancante","Kampagnendatei fehlt","Falta el archivo de campaña","キャンペーンファイルがありません","캠페인 파일 없음","Файл кампании отсутствует","缺少战役文件","缺少戰役檔案"}},
+        {"Cartões vazios exibem uma única ação. O nome do grupo fica abaixo do inventário.",new string[]{"Cartões vazios exibem uma única ação. O nome do grupo fica abaixo do inventário.","Empty slots show one action. Group names appear below the inventory.","Les cases vides affichent une action. Les noms du groupe figurent sous l’inventaire.","Gli slot vuoti mostrano una sola azione. I nomi sono sotto l’inventario.","Leere Plätze zeigen eine Aktion. Gruppennamen stehen unter dem Inventar.","Las ranuras vacías muestran una acción. Los nombres quedan bajo el inventario.","空きスロットには操作を1つ表示。仲間の名前は持ち物の下に表示されます。","빈 슬롯에는 동작 하나만 표시됩니다. 동료 이름은 소지품 아래에 표시됩니다.","В пустой ячейке одно действие. Имена участников видны под инвентарём.","空栏位只显示一个操作。队友名字位于物品栏下方。","空欄位只顯示一個操作。隊友名字位於物品欄下方。"}},
+        {"Se faltar o arquivo de uma campanha vinculada, o cartão avisa e bloqueia a criação nesse espaço.",new string[]{"Se faltar o arquivo de uma campanha vinculada, o cartão avisa e bloqueia a criação nesse espaço.","If a linked campaign file is missing, its slot explains why you cannot start a new game there.","Si le fichier d’une campagne liée manque, sa case le signale et empêche toute nouvelle partie à cet emplacement.","Se manca il file di una campagna collegata, lo slot lo segnala e impedisce di iniziarvi una nuova partita.","Fehlt eine verknüpfte Kampagnendatei, zeigt der Platz einen Hinweis und sperrt dort neue Spiele.","Si falta el archivo de una campaña vinculada, la ranura avisa y bloquea la creación en ese espacio.","リンク済みのキャンペーンファイルがない場合は警告を表示し、そのスロットでの新規作成を防ぎます。","연결된 캠페인 파일이 없으면 슬롯에 안내가 표시되고 그 자리에 새 게임을 만들 수 없습니다.","Если файл привязанной кампании отсутствует, ячейка сообщает об этом и блокирует создание новой игры на её месте.","已关联的战役文件缺失时，栏位会提示并阻止在该位置创建新游戏。","已關聯的戰役檔案遺失時，欄位會提示並阻止在該位置建立新遊戲。"}},
         {"Novidades",new string[]{"Novidades","What's new","Nouveautés","Novità","Neuerungen","Novedades","更新内容","업데이트 소식","Что нового","更新内容","更新內容"}},
         {"Menu no idioma do jogo",new string[]{"Menu no idioma do jogo","Menus follow the game language","Menus dans la langue du jeu","Menu nella lingua del gioco","Menüs in der Spielsprache","Menús en el idioma del juego","ゲームの言語に合わせたメニュー","게임 언어에 맞춘 메뉴","Меню на языке игры","菜单跟随游戏语言","選單跟隨遊戲語言"}},
         {"Convites nos cartões de campanha",new string[]{"Convites nos cartões de campanha","Invite from a campaign slot","Invitation depuis une sauvegarde","Inviti dagli slot campagna","Einladen über Kampagnenplätze","Invitaciones desde las ranuras","セーブ枠から招待","캠페인 슬롯에서 초대","Приглашение из ячейки сохранения","从战役存档邀请","從戰役存檔邀請"}},
@@ -395,19 +410,19 @@ public sealed partial class Dupla {
             var canvas=startRow.GetComponentInParent<Canvas>();if(!canvas)return;
             news=new GameObject("Multiplayer • Release",typeof(RectTransform),typeof(CanvasRenderer),typeof(Image));
             var r=(RectTransform)news.transform;r.SetParent(canvas.rootCanvas.transform,false);
-            r.anchorMin=new Vector2(.018f,.824f);r.anchorMax=new Vector2(.255f,.971f);r.offsetMin=r.offsetMax=Vector2.zero;
+            r.anchorMin=new Vector2(.018f,.69f);r.anchorMax=new Vector2(.29f,.971f);r.offsetMin=r.offsetMax=Vector2.zero;
             var background=news.GetComponent<Image>();background.color=new Color(.028f,.035f,.065f,.78f);background.raycastTarget=false;
             var rule=new GameObject("Rule",typeof(RectTransform),typeof(CanvasRenderer),typeof(Image));
-            var rr=(RectTransform)rule.transform;rr.SetParent(r,false);rr.anchorMin=new Vector2(.065f,.67f);rr.anchorMax=new Vector2(.94f,.67f);
+            var rr=(RectTransform)rule.transform;rr.SetParent(r,false);rr.anchorMin=new Vector2(.065f,.77f);rr.anchorMax=new Vector2(.94f,.77f);
             rr.sizeDelta=new Vector2(0,1);rr.anchoredPosition=Vector2.zero;
             var line=rule.GetComponent<Image>();line.color=new Color(.76f,.68f,.52f,.75f);line.raycastTarget=false;
-            newsTitle=NewsLine(r,modelText.font,.70f,.98f,25,new Color(.94f,.87f,.73f));
-            newsBody=NewsLine(r,modelText.font,.05f,.64f,19,Color.white);
+            newsTitle=NewsLine(r,modelText.font,.78f,.98f,25,new Color(.94f,.87f,.73f));
+            newsBody=NewsLine(r,modelText.font,.06f,.74f,21,Color.white);
         }
         news.SetActive(startRow.isActiveAndEnabled && startRow.IsInteractable() && !duoPage);
         newsTitle.font=newsBody.font=modelText.font;
         newsTitle.text=L("Novidades")+"   ·   Multiplayer "+Info.Metadata.Version.ToString(3);
-        newsBody.text=L("Correção na instalação e na atualização da campanha");
+        newsBody.text=L("Cartões vazios exibem uma única ação. O nome do grupo fica abaixo do inventário.")+"\n\n"+L("Se faltar o arquivo de uma campanha vinculada, o cartão avisa e bloqueia a criação nesse espaço.");
     }
 
 }
