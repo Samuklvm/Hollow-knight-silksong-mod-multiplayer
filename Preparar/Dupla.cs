@@ -12,11 +12,11 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-[assembly: AssemblyVersion("1.8.2.0")]
+[assembly: AssemblyVersion("1.9.0.0")]
 
 // All Steam and Unity operations run on the main thread.
 [BepInDependency("com.XvX")]
-[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.8.2")]
+[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.9.0")]
 public sealed partial class Dupla : BaseUnityPlugin {
     static Dupla d;
     const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
@@ -106,7 +106,91 @@ public sealed partial class Dupla : BaseUnityPlugin {
     float offerPoll,worldDeadline,stageStart;
     Font campaignFont;
     UnityEngine.EventSystems.EventSystem blockedMenu;
-    bool Host(){return SteamMatchmaking.GetLobbyOwner(lobby)==self;}
+    // Two connected loopback sockets have distinct ephemeral ports. Only the
+    // campaign test slots use this transport. The normal lobby still uses Steam.
+    sealed class LocalBot : IDisposable {
+        readonly System.Net.Sockets.UdpClient hostSocket, botSocket;
+        readonly Dictionary<string,string> replies=new Dictionary<string,string>();
+        string ticket="",botNonce="",agreement="";
+        int pulse;
+        float heartbeat,readyAt;
+        public bool offline;
+        public int received,returned;
+        public LocalBot(){
+            var loop=System.Net.IPAddress.Loopback;
+            hostSocket=new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(loop,0));
+            try{
+                botSocket=new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(loop,0));
+                hostSocket.Connect((System.Net.IPEndPoint)botSocket.Client.LocalEndPoint);
+                botSocket.Connect((System.Net.IPEndPoint)hostSocket.Client.LocalEndPoint);
+            }catch{Dispose();throw;}
+        }
+        public void Dispose(){if(hostSocket!=null)hostSocket.Close();if(botSocket!=null)botSocket.Close();}
+        static void Write(System.Net.Sockets.UdpClient socket,string key,string value){
+            var bytes=Encoding.UTF8.GetBytes(key+"\t"+value);socket.Send(bytes,bytes.Length);
+        }
+        public void Send(string key,string value){if(!offline)Write(hostSocket,key,value);}
+        public string Read(string key){string value;return replies.TryGetValue(key,out value)?value:"";}
+        static void Drain(System.Net.Sockets.UdpClient socket,Action<string,string> accept){
+            System.Net.IPEndPoint sender=null;
+            for(int i=0;i<128 && socket.Available>0;i++){
+                string data=Encoding.UTF8.GetString(socket.Receive(ref sender));int cut=data.IndexOf('\t');
+                if(cut>0)accept(data.Substring(0,cut),data.Substring(cut+1));
+            }
+        }
+        void Respond(string key,string value){
+            received++;
+            if(key=="offer18" && value!=""){
+                var offer=value.Split('|');if(offer.Length!=4 || !Id(offer[3]))return;
+                if(ticket!=offer[3]){
+                    replies.Clear();ticket=offer[3];botNonce=NewId();
+                    agreement=Hash(offer[0]+"|"+offer[1]+"|"+ticket+"|"+botNonce);
+                    readyAt=Time.realtimeSinceStartup+2;
+                }
+                Write(botSocket,"hello",offer[2]+"|"+botNonce);
+                Write(botSocket,"accept18",ticket+"|"+botNonce);
+                return;
+            }
+            if(agreement=="" || !value.StartsWith(agreement,StringComparison.Ordinal))return;
+            if(key=="groupAck18" && value==agreement){Write(botSocket,key,agreement);return;}
+            if(key=="map"){
+                var fields=value.Split('|');float x;
+                if(fields.Length==7 && MapNumber(fields[3],out x)){
+                    fields[3]=(x+3f).ToString("R",MapCulture);value=String.Join("|",fields);
+                }
+            }
+            if(key=="map" || key=="flags" || key.StartsWith("door") || key.StartsWith("v"))Write(botSocket,key,value);
+        }
+        public void Tick(float now){
+            if(offline)return;
+            Drain(botSocket,Respond);
+            if(agreement!="" && now>=heartbeat){
+                heartbeat=now+1;Write(botSocket,"pulse",agreement+"|"+(++pulse));
+                if(now>=readyAt)Write(botSocket,"world17",agreement);
+            }
+            Drain(hostSocket,delegate(string k,string v){replies[k]=v;returned++;});
+        }
+    }
+    LocalBot bot;
+    bool testPage;
+    const int TestStart=20001;
+    static bool TestIndex(int index){return index>=TestStart && index<TestStart+4;}
+    void CloseTest(){
+        if(bot!=null)bot.Dispose();bot=null;testPage=false;
+        roster=new CSteamID[0];others=new CSteamID[0];rosterKey="";sent.Clear();
+    }
+    void OpenTest(){
+        if(bot!=null || active || launch!=null || HasModal() || !startRow || !startRow.IsInteractable())return;
+        IdentitySafe();if(lobby.IsValid()){Tell("Saia da sala antes do teste");return;}
+        LeavePage();
+        try{bot=new LocalBot();}catch(System.Net.Sockets.SocketException e){Tell("Teste local indisponível");Logger.LogWarning(e);return;}
+        testPage=true;catalogue.Clear();page=0;
+        for(int i=0;i<4;i++)catalogue.Add(TestStart+i);
+        duoPage=true;wantedNew=true;focusedSlot=-1;openingDuoSlots=true;
+        try{LoadCards(false);UIManager.instance.UIGoToProfileMenu();}
+        catch{CloseTest();throw;}finally{openingDuoSlots=false;}
+    }
+    bool Host(){return bot!=null ||  SteamMatchmaking.GetLobbyOwner(lobby)==self;}
     bool HasModal(){return offer!="" || launch!=null || (waitingWorld && enteredWorld && hydrated && !exiting);}
     void MenuInput(bool block){
         if(!block){
@@ -281,7 +365,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         if(diagRepeated+diagExcess>0)Diag("INFO","log.resumo","repetidos="+diagRepeated+" excedentes="+diagExcess);
         diagSeen.Clear();diagWindow=now;diagCount=diagRepeated=diagExcess=0;
     }
-    void OnApplicationQuit(){quitting=true;ResumeClock();ReleaseWorld();FlushDiagnosticCounts(Time.realtimeSinceStartup);Diag("INFO","jogo.encerrando","Unity solicitou encerramento.");ResumeClock();StopDiagnostics();}
+    void OnApplicationQuit(){quitting=true;if(bot!=null)CloseTest();ResumeClock();ReleaseWorld();FlushDiagnosticCounts(Time.realtimeSinceStartup);Diag("INFO","jogo.encerrando","Unity solicitou encerramento.");ResumeClock();StopDiagnostics();}
     void Awake(){
         d=this;OpenDiagnostics();roomType=AccessTools.TypeByName("SilksongMultiplayer.RoomManager");if(roomType==null)throw new InvalidOperationException("XvX ausente");
         roomId=AccessTools.Field(roomType,"currentRoomID");
@@ -321,7 +405,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         var methods=t.GetMethods(F).Where(m=>m.DeclaringType==t && m.Name==name).ToList();if(methods.Count==0)throw new MissingMethodException(t.Name,name);
         foreach(var m in methods)h.Patch(m,before==null?null:new HarmonyMethod(typeof(Dupla),before),after==null?null:new HarmonyMethod(typeof(Dupla),after));
     }
-    string LockPath(int index){return Path.Combine(Application.persistentDataPath,"XvX-Duplas","slot-"+index+".txt");}
+    string LockPath(int index){if(TestIndex(index))return Path.Combine(archiveRoot,"TesteLocal","slot-"+index+".txt");return Path.Combine(Application.persistentDataPath,"XvX-Duplas","slot-"+index+".txt");}
     string Binding(int index){var p=LockPath(index);return File.Exists(p)?File.ReadAllText(p).Trim():"";}
     void Bind(string value){
         var path=LockPath(slot);Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -353,6 +437,13 @@ public sealed partial class Dupla : BaseUnityPlugin {
     static int CompareSteamIds(CSteamID a,CSteamID b){return a.m_SteamID.CompareTo(b.m_SteamID);}
     static readonly IComparer<CSteamID> SteamOrder=Comparer<CSteamID>.Create(CompareSteamIds);
     bool Identity(){
+        if(bot!=null){
+            if(rosterKey!="1-2"){
+                lobby=default(CSteamID);self=owner=new CSteamID(1UL);peer=new CSteamID(2UL);
+                roster=new[]{self,peer};others=new[]{peer};rosterKey="1-2";
+            }
+            return true;
+        }
         if(!room)room=UnityEngine.Object.FindFirstObjectByType(roomType);
         var l=room?(CSteamID)roomId.GetValue(room):default(CSteamID);
         if(l!=lobby){sent.Clear();lobby=l;}
@@ -378,7 +469,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     }
     bool IdentitySafe(){try{return Identity();}catch(InvalidOperationException){return false;}}
     string Pair(){return rosterKey;}
-    string Read(CSteamID who,string key){return SteamMatchmaking.GetLobbyMemberData(lobby,who,Prefix+key)??"";}
+    string Read(CSteamID who,string key){if(bot!=null)return bot.Read(key);return SteamMatchmaking.GetLobbyMemberData(lobby,who,Prefix+key)??"";}
     string Read(string key){return Read(peer,key);}
     bool Negotiate(){
         var tokens=new List<string>();readyCount=1;
@@ -409,6 +500,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         seenPulseAt=others.Min(id=>pulseTimes[id]);
     }
     void Send(string key,string value){
+        if(bot!=null){bot.Send(key,value);return;}
         string old;if(sent.TryGetValue(key,out old)&&old==value)return;
         SteamMatchmaking.SetLobbyMemberData(lobby,Prefix+key,value);sent[key]=value;
     }
@@ -427,6 +519,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     }
     bool Choose(int index,bool fresh,object target,MethodBase call,object[] args){
         if(invoking)return true;
+        if((bot!=null)!=TestIndex(index))return false;
         if(fresh && !wantedNew && IdentitySafe()){Tell("Use Campanhas em dupla → Nova campanha no menu inicial.");return false;}
         if(!fresh && focusedSlot>=0 && focusedSlot!=index){Tell("Selecione o slot {0} da campanha escolhida.");return false;}
         string binding=Binding(index);
@@ -449,6 +542,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         return false;
     }
     void Reset(){
+        if(bot!=null && !testPage)CloseTest();
         exitArmedUntil=0;
         if(acceptedOffer!="" && lobby.IsValid() && !active){var old=acceptedOffer.Split('|');if(old.Length==4)Send("decline18",old[3]);}
         if(lobby.IsValid()){try{Send("groupAck18","");Send("offer18","");Send("accept18","");Send("hello","");}catch(InvalidOperationException){}}
@@ -456,6 +550,16 @@ public sealed partial class Dupla : BaseUnityPlugin {
     }
     void Update(){
         if(quitting)return;
+        if(bot==null && !duoPage && SceneManager.GetActiveScene().name=="Menu_Title" && Input.GetKeyDown(KeyCode.F8))OpenTest();
+        if(bot!=null && active && enteredWorld && Input.GetKeyDown(KeyCode.F9)){
+            bot.offline=!bot.offline;
+            Diag("INFO","teste.udp","offline="+bot.offline);
+            Tell(bot.offline?"Bot desconectado (F9)":"Bot reconectado");
+        }
+        if(bot!=null && active && Input.GetKeyDown(KeyCode.F10)){
+            Diag("INFO","teste.udp","rx_bot="+bot.received+" rx_jogo="+bot.returned+" mapa="+(bot.Read("map")!="")+" progresso="+(bot.Read("flags")!=""));
+            Tell("Diagnóstico do bot gravado");
+        }
         if(active && !exiting && (paused || holdingWorld) && (Input.GetKeyDown(KeyCode.Escape)||Input.GetKeyDown(KeyCode.JoystickButton1)))RequestGameplayExit();
         MenuInput(HasModal() && SceneManager.GetActiveScene().name=="Menu_Title");
         if(offer!="" && (Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.JoystickButton0)))ReplyOffer(true);
@@ -470,6 +574,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         ReadLanguage();
         TickMenu(now);
         try {
+            if(bot!=null)bot.Tick(now);
             WatchHost(now);
             if(launch==null && !active)return;
             if(launch!=null){
@@ -481,7 +586,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
                 Action start=launch;launch=null;waitingWorld=true;readyCount=0;worldDeadline=now+120;MenuInput(false);start();Tell("Dupla confirmada. Boa jornada!");return;
             }
             // XvX normally pumps Steam in FixedUpdate, which stops at timeScale zero.
-            if(Time.timeScale==0 && SteamUser.BLoggedOn())SteamAPI.RunCallbacks();
+            if(bot==null && Time.timeScale==0 && SteamUser.BLoggedOn())SteamAPI.RunCallbacks();
             if(!GameManager.instance)return;
             if(!GameManager.instance.IsMenuScene())enteredWorld=true;
             else if(enteredWorld){Reset();return;}
@@ -492,7 +597,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
                 // Reannounce the current handshake if the original peer rejoins the lobby.
                 if(now>=nextPulse){sent.Remove("groupAck18");Send("groupAck18",session);}
             }
-            if(lobby.IsValid() && SteamUser.BLoggedOn() && now>=nextPulse){Send("pulse",session+"|"+NewId());nextPulse=now+2;}
+            if((bot!=null || lobby.IsValid() && SteamUser.BLoggedOn()) && now>=nextPulse){Send("pulse",session+"|"+NewId());nextPulse=now+2;}
             if(partner)ReceivePulses(now);
             if(lobby==campaignLobby && lobby.IsValid() && SteamUser.BLoggedOn() && Pair()==pair && others.Any(id=>Read(id,"left171")==session)){Diag("INFO","dupla.saiu","Parceiro encerrou a sessão.");ExitPair();return;}
             if(waitingWorld && now>=worldDeadline){Diag("AVISO","carga.tempo_esgotado","Prazo para carregamento do grupo encerrado.");ExitPair();return;}
@@ -619,7 +724,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
                 Send(channel,ticket+"|"+start);
                 var votes=others.Select(id=>Read(id,channel)).ToArray();
                 if(votes.All(v=>v.StartsWith(ticket+"|",StringComparison.Ordinal))){
-                    uint now=SteamUtils.GetServerRealTime();
+                    uint now=bot!=null?(uint)Time.realtimeSinceStartup:SteamUtils.GetServerRealTime();
                     if(host && start==0)start=now+3;
                     if(!host){var hostVote=Read(this.owner,channel).Split('|');uint proposal;
                         if(hostVote.Length==2 && hostVote[0]==ticket && UInt32.TryParse(hostVote[1],out proposal))start=proposal;}
