@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using System.Collections.Generic;
+using Steamworks;
 using System.Linq;
 using System.Reflection;
 using HarmonyLib;
@@ -11,13 +13,23 @@ public sealed partial class Dupla {
     static InventoryWideMap wideMapView;
     static void RememberWideMap(InventoryWideMap __instance) { wideMapView = __instance; }
 
-    readonly MapPin detailPin = new MapPin(), widePin = new MapPin();
-    float nextMapTick, lastMapChange;
-    string mapSession, previousReport, cachedScene;
+    sealed class PlayerPins{
+        public readonly MapPin detailPin=new MapPin(),widePin=new MapPin();
+        public float lastMapChange;
+        public string previousReport,cachedScene;
+        public bool freshReport;
+        public GameMap cachedGameMap;
+        public object[] sceneInfo;
+        public void Hide(){detailPin.Hide();widePin.Hide();}
+        public void DestroyPins(){
+            Hide();if(detailPin.obj)UnityEngine.Object.Destroy(detailPin.obj);
+            if(widePin.obj)UnityEngine.Object.Destroy(widePin.obj);
+        }
+    }
+    readonly Dictionary<CSteamID,PlayerPins> markers=new Dictionary<CSteamID,PlayerPins>();
+    float nextMapTick;
+    string mapSession;
     int mapSequence;
-    bool freshReport;
-    GameMap cachedGameMap;
-    object[] sceneInfo;
     Sprite pinSprite;
     Texture2D pinTexture;
 
@@ -41,7 +53,7 @@ public sealed partial class Dupla {
                 if(original[i])original[i].forceRenderingOff=previous[i];
             original=null;
         }
-        public bool Prepare(Transform reference, Sprite sprite, string cloneName) {
+        public bool Prepare(Transform reference, Sprite sprite, GameObject legacy) {
             if(!reference || !reference.parent || !reference.parent.gameObject.activeInHierarchy){Hide();return false;}
             if(!obj || obj.transform.parent!=reference.parent){
                 Hide();if(obj)UnityEngine.Object.Destroy(obj);
@@ -62,7 +74,6 @@ public sealed partial class Dupla {
                 obj.transform.localScale=Vector3.one*size;
             }
             if(original==null){
-                var legacy=reference.parent.Find(cloneName);
                 if(legacy){
                     original=legacy.GetComponentsInChildren<SpriteRenderer>(true);
                     previous=new bool[original.Length];
@@ -99,12 +110,18 @@ public sealed partial class Dupla {
             gm.sceneWidth.ToString("R",MapCulture),gm.sceneHeight.ToString("R",MapCulture)});
     }
 
-    void HideMapPins(){detailPin.Hide();widePin.Hide();}
+    void HideMapPins(){foreach(var pins in markers.Values)pins.Hide();}
+    void ClearMapPins(){foreach(var pins in markers.Values)pins.DestroyPins();markers.Clear();}
+    GameObject LegacyPin(CSteamID member,string field){
+        AvatarLabel label;if(!labels.TryGetValue(member,out label) || !label.partnerAvatar)return null;
+        var f=AccessTools.Field(label.partnerAvatar.GetType(),field);
+        return f==null?null:f.GetValue(label.partnerAvatar) as GameObject;
+    }
     void LateUpdate(){
         if(quitting)return;
         float now=Time.realtimeSinceStartup;
         if(!active || !enteredWorld || waitingWorld || paused || exiting){
-            if(mapSession!=null){HideMapPins();mapSession=null;previousReport=null;freshReport=false;}
+            if(mapSession!=null){ClearMapPins();mapSession=null;}
             return;
         }
         if(now<nextMapTick)return;
@@ -112,49 +129,54 @@ public sealed partial class Dupla {
         try{
             var gm=GameManager.instance;
             if(!gm || !Partner()){HideMapPins();return;}
-            if(mapSession!=session){mapSession=session;previousReport=null;freshReport=false;}
+            if(mapSession!=session){ClearMapPins();mapSession=session;}
             Send("map",LocalReport(gm));
-            var report=Read("map");
-            // Require a new sample after joining or resuming, even if Steam cached an older one.
-            if(report!=previousReport){freshReport=previousReport!=null;previousReport=report;lastMapChange=now;}
-            if(!freshReport || now-lastMapChange>6 || !gm.IsGameplayScene() || gm.IsInSceneTransition || !gm.gameMap){HideMapPins();return;}
-            var fields=report.Split('|');float x,y,w,h;
-            if(fields.Length!=7 || fields[0]!=session || fields[2].Length==0 || !MapNumber(fields[3],out x) ||
-                !MapNumber(fields[4],out y) || !MapNumber(fields[5],out w) || !MapNumber(fields[6],out h) || w<=0 || h<=0){HideMapPins();return;}
-            DrawPartner(gm.gameMap,fields[2],new Vector2(x,y),new Vector2(w,h));
+            foreach(var member in others){
+                PlayerPins pins;if(!markers.TryGetValue(member,out pins))markers[member]=pins=new PlayerPins();
+                UpdatePlayerPin(member,pins,gm,now);
+            }
         }catch(Exception e){
             HideMapPins();nextMapTick=now+6;
             if(!mapErrorReported){Logger.LogWarning("Marcador do parceiro: "+e.GetBaseException().Message);mapErrorReported=true;}
         }
     }
+    void UpdatePlayerPin(CSteamID member,PlayerPins pins,GameManager gm,float now){
+            var report=Read(member,"map");
+            // Require a new sample after joining or resuming, even if Steam cached an older one.
+            if(report!=pins.previousReport){pins.freshReport=pins.previousReport!=null;pins.previousReport=report;pins.lastMapChange=now;}
+            if(!pins.freshReport || now-pins.lastMapChange>6 || !gm.IsGameplayScene() || gm.IsInSceneTransition || !gm.gameMap){pins.Hide();return;}
+            var fields=report.Split('|');float x,y,w,h;
+            if(fields.Length!=7 || fields[0]!=session || fields[2].Length==0 || !MapNumber(fields[3],out x) ||
+                !MapNumber(fields[4],out y) || !MapNumber(fields[5],out w) || !MapNumber(fields[6],out h) || w<=0 || h<=0){pins.Hide();return;}
+            DrawPartner(member,pins,gm.gameMap,fields[2],new Vector2(x,y),new Vector2(w,h));
+    }
     bool mapErrorReported;
-    void DrawPartner(GameMap map,string scene,Vector2 world,Vector2 dimensions){
-        if(cachedScene!=scene || cachedGameMap!=map || sceneInfo==null || !(sceneInfo[3] as GameObject)){
-            cachedScene=scene;cachedGameMap=map;
+    void DrawPartner(CSteamID member,PlayerPins pins,GameMap map,string scene,Vector2 world,Vector2 dimensions){
+        if(pins.cachedScene!=scene || pins.cachedGameMap!=map || pins.sceneInfo==null || !(pins.sceneInfo[3] as GameObject)){
+            pins.cachedScene=scene;pins.cachedGameMap=map;
             var zone=(MapZone)MapAPI.Zone.Invoke(map,new object[]{scene});
-            sceneInfo=new object[]{scene,zone,null,null,Vector2.zero};
-            MapAPI.Scene.Invoke(map,sceneInfo);
+            pins.sceneInfo=new object[]{scene,zone,null,null,Vector2.zero};
+            MapAPI.Scene.Invoke(map,pins.sceneInfo);
         }
-        if(!(sceneInfo[3] as GameObject)){HideMapPins();return;}
-        var position=(Vector2)MapAPI.Project.Invoke(map,new object[]{world,sceneInfo[2],sceneInfo[3],sceneInfo[4],dimensions});
-        if(!Finite(position.x)||!Finite(position.y)){HideMapPins();return;}
+        if(!(pins.sceneInfo[3] as GameObject)){pins.Hide();return;}
+        var position=(Vector2)MapAPI.Project.Invoke(map,new object[]{world,pins.sceneInfo[2],pins.sceneInfo[3],pins.sceneInfo[4],dimensions});
+        if(!Finite(position.x)||!Finite(position.y)){pins.Hide();return;}
         var source=MapAPI.DetailIcon.GetValue(map) as GameObject;
-        if(detailPin.Prepare(source?source.transform:null,PartnerSprite(),"compassIconClone"))
-            detailPin.obj.transform.localPosition=new Vector3(position.x,position.y,source.transform.localPosition.z);
-        var region=(MapZone)sceneInfo[1];
+        if(pins.detailPin.Prepare(source?source.transform:null,PartnerSprite(),LegacyPin(member,"compassIcon")))
+            pins.detailPin.obj.transform.localPosition=new Vector3(position.x,position.y,source.transform.localPosition.z);
+        var region=(MapZone)pins.sceneInfo[1];
         if(!wideMapView || !wideMapView.gameObject.activeInHierarchy ||
-            !wideMapView.DefaultSelectables.Any(item=>item && item.EnumerateMapZones().Contains(region))){widePin.Hide();return;}
+            !wideMapView.DefaultSelectables.Any(item=>item && item.EnumerateMapZones().Contains(region))){pins.widePin.Hide();return;}
         var wideSource=MapAPI.WideIcon.GetValue(wideMapView) as Transform;
-        if(widePin.Prepare(wideSource,pinSprite,"wideCompassIconClone")){
+        if(pins.widePin.Prepare(wideSource,pinSprite,LegacyPin(member,"wideCompassIcon"))){
             var local=(Vector2)MapAPI.Normalize.Invoke(map,new object[]{position,region});
-            widePin.obj.transform.localPosition=wideSource.localPosition;
-            MapAPI.WidePosition.Invoke(wideMapView,new object[]{widePin.obj.transform,local,true,region});
+            pins.widePin.obj.transform.localPosition=wideSource.localPosition;
+            MapAPI.WidePosition.Invoke(wideMapView,new object[]{pins.widePin.obj.transform,local,true,region});
         }
     }
     void OnDestroy(){
         MenuInput(false);StopDiagnostics();ResumeClock();ReleaseWorld();RestoreName();
-        HideMapPins();
-        if(detailPin.obj)Destroy(detailPin.obj);if(widePin.obj)Destroy(widePin.obj);
+        ClearMapPins();
         if(pinSprite)Destroy(pinSprite);if(pinTexture)Destroy(pinTexture);
     }
 }
