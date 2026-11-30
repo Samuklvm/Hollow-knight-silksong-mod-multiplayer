@@ -12,11 +12,11 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-[assembly: AssemblyVersion("1.6.3.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
 
 // All Steam and Unity operations run on the main thread.
 [BepInDependency("com.XvX")]
-[BepInPlugin("br.xvx.dupla", "Campanha em dupla", "1.6.3")]
+[BepInPlugin("br.xvx.dupla", "Campanha em dupla", "1.7.0")]
 public sealed partial class Dupla : BaseUnityPlugin {
     static Dupla d;
     const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
@@ -84,15 +84,111 @@ public sealed partial class Dupla : BaseUnityPlugin {
     void OnGUI(){
         if(quitting)return;
         DrawPartnerName();
-        if(launch==null && Time.realtimeSinceStartup>=expires)return;
-        if(noticeStyle==null)noticeStyle=new GUIStyle(GUI.skin.box){wordWrap=true,alignment=TextAnchor.MiddleCenter};
-        float width=Mathf.Min(430,Screen.width*.57f),x=Screen.width-width-16;
-        string message=notice=="Selecione o slot {0} da campanha escolhida."?String.Format(L(notice),focusedSlot):L(notice);
-        float height=Mathf.Max(34,noticeStyle.CalcHeight(new GUIContent(message),width)+8);
-        GUI.Box(new Rect(x,16,width,height),message,noticeStyle);
-        if((launch!=null || paused) && GUI.Button(new Rect(x,20+height,width,30),L(launch!=null?"Cancelar espera":"Sair da campanha"))){
-            if(active)ExitPair();else Reset();
+        DrawCampaignUI();
+    }
+    string offer="",ignoredOffer="",acceptedOffer="";
+    bool acceptingOffer,waitingWorld,holdingWorld;
+    float worldScale;
+    void ReleaseWorld(){
+        if(holdingWorld && Time.timeScale==0)Time.timeScale=worldScale;
+        holdingWorld=false;
+    }
+    float offerPoll,worldDeadline,stageStart;
+    Font campaignFont;
+    UnityEngine.EventSystems.EventSystem blockedMenu;
+    bool Host(){return SteamMatchmaking.GetLobbyOwner(lobby)==self;}
+    bool HasModal(){return offer!="" || launch!=null || (waitingWorld && enteredWorld && hydrated && !exiting);}
+    void MenuInput(bool block){
+        if(!block){
+            if(blockedMenu)blockedMenu.enabled=true;
+            blockedMenu=null;return;
         }
+        var es=UnityEngine.EventSystems.EventSystem.current;
+        if(es && es.enabled){blockedMenu=es;es.enabled=false;}
+    }
+    // Offer binds the lobby, original pair, mode and a fresh host nonce.
+    bool ValidOffer(string value){
+        if(value.Length>220)return false;
+        var a=value.Split('|');
+        if(a.Length!=4 || a[0]!=lobby.ToString() || a[1]!=Pair() || !Id(a[3]))return false;
+        if(a[2].StartsWith("load-"))return Id(a[2].Substring(5));
+        return a[2]=="new-False-False" || a[2]=="new-True-False" || a[2]=="new-False-True" || a[2]=="new-True-True";
+    }
+    void WatchHost(float now){
+        if(active || launch!=null || now<offerPoll)return;
+        offerPoll=now+.45f;
+        if(SceneManager.GetActiveScene().name!="Menu_Title" || !IdentitySafe() || Host()){offer="";return;}
+        string next=Read("offer17");
+        if(next==ignoredOffer || !ValidOffer(next)){offer="";return;}
+        if(next!=offer){offer=next;stageStart=Time.unscaledTime;}
+    }
+    int GuestSlot(string choice){
+        bool fresh=choice.StartsWith("new-");int found=-1;
+        for(int i=1;i<FirstDuoSlot+Capacity+4;i++){
+            if(i==5)i=FirstDuoSlot;
+            string tag=Binding(i);
+            if(fresh){
+                if(Virtual(i) && tag=="" && !File.Exists(FileFor(i)) && !File.Exists(FileFor(i)+".bak"))return i;
+            }else if(tag==Pair()+"."+choice.Substring(5) && (!Virtual(i) || File.Exists(FileFor(i)))){
+                if(found!=-1)return -1;found=i;
+            }
+        }
+        return found;
+    }
+    void ReplyOffer(bool yes){
+        string value=offer;offer="";ignoredOffer=value;
+        if(!IdentitySafe() || Host() || !ValidOffer(value) || Read("offer17")!=value)return;
+        var a=value.Split('|');int index=yes?GuestSlot(a[2]):-1;
+        if(index<0){Send("decline17",a[3]);if(yes)Tell("Espaço de campanha indisponível");return;}
+        var ui=UIManager.instance;var gm=GameManager.instance;if(!ui || !gm)return;
+        bool fresh=a[2].StartsWith("new-");
+        focusedSlot=index;wantedNew=fresh;acceptingOffer=true;
+        try{
+            object[] args=fresh?new object[]{a[2].Split('-')[1]=="True",a[2].Split('-')[2]=="True"}:new object[]{index};
+            var method=AccessTools.Method(typeof(UIManager),fresh?"StartNewGame":"UIContinueGame",fresh?new[]{typeof(bool),typeof(bool)}:new[]{typeof(int)});
+            if(fresh)gm.profileID=index;
+            Choose(index,fresh,ui,method,args);
+            if(launch!=null){acceptedOffer=value;Send("accept17",a[3]+"|"+nonce);}
+        }finally{acceptingOffer=false;}
+    }
+    void DrawCampaignUI(){
+        if(modelText && modelText.font)campaignFont=modelText.font;
+        if(!HasModal() && Time.realtimeSinceStartup>=expires)return;
+        var old=GUI.color;var oldFont=GUI.skin.font;
+        if(campaignFont)GUI.skin.font=campaignFont;
+        try{
+            bool modal=HasModal();float w=Mathf.Min(Screen.width*.86f,modal?680f:570f);
+            float x=(Screen.width-w)/2;
+            string msg=notice=="Selecione o slot {0} da campanha escolhida."?String.Format(L(notice),focusedSlot):L(notice);
+            var style=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,wordWrap=true,richText=false,font=campaignFont?campaignFont:oldFont,fontSize=Mathf.Clamp(Screen.height/48,14,24)};
+            if(modal){
+                GUI.color=new Color(.025f,.03f,.055f,.96f);GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),Texture2D.whiteTexture);
+                GUI.color=old;
+                string title=offer!=""?L("Convite de campanha"):L("Campanhas em dupla");
+                float y=Screen.height*.34f;
+                GUI.Label(new Rect(x,y,w,55),title,style);
+                GUI.color=new Color(.83f,.76f,.60f,1);GUI.DrawTexture(new Rect(x+w*.2f,y+55,w*.6f,1),Texture2D.whiteTexture);GUI.color=old;
+                if(offer!=""){
+                    var a=offer.Split('|');string modeName=a[2].StartsWith("load-")?L("Campanha vinculada"):L("Nova dupla");
+                    if(a[2].StartsWith("new-True"))modeName+=" · "+L("Morte permanente");
+                    if(a[2].EndsWith("-True"))modeName+=" · "+L("Desafio de chefes");
+                    msg=PeerName(peer.ToString())+"   ·   "+modeName;
+                }else msg=waitingWorld?L("Carregando a dupla"):L("Aguardando confirmação");
+                GUI.Label(new Rect(x,y+60,w,55),msg,style);
+                float phase=Mathf.PingPong(Mathf.Max(0,Time.unscaledTime-stageStart)*.65f,1);
+                GUI.color=new Color(.86f,.8f,.68f,.45f+phase*.4f);GUI.DrawTexture(new Rect(x+w*.44f+w*.09f*phase,y+119,w*.03f,2),Texture2D.whiteTexture);GUI.color=old;
+                if(offer!=""){
+                    if(GUI.Button(new Rect(x+w*.12f,y+144,w*.36f,40),L("Confirmar")))ReplyOffer(true);
+                    else if(GUI.Button(new Rect(x+w*.52f,y+144,w*.36f,40),L("Cancelar")))ReplyOffer(false);
+                }else if(GUI.Button(new Rect(x+w*.29f,y+144,w*.42f,40),L("Cancelar espera"))){if(active)ExitPair();else Reset();}
+            }else{
+                float h=Mathf.Max(36,style.CalcHeight(new GUIContent(msg),w-22)+12);
+                float y=Screen.height-h-(paused?82:36);
+                GUI.color=new Color(.035f,.045f,.065f,.87f);GUI.DrawTexture(new Rect(x,y,w,h),Texture2D.whiteTexture);GUI.color=old;
+                GUI.Label(new Rect(x+10,y,w-20,h),msg,style);
+                if(paused && GUI.Button(new Rect(x+w*.25f,y+h+4,w*.5f,32),L("Sair da campanha")))ExitPair();
+            }
+        }finally{GUI.skin.font=oldFont;GUI.color=old;}
     }
     StreamWriter diagWriter;
     string diagPath, diagScene="";
@@ -160,7 +256,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         if(diagRepeated+diagExcess>0)Diag("INFO","log.resumo","repetidos="+diagRepeated+" excedentes="+diagExcess);
         diagSeen.Clear();diagWindow=now;diagCount=diagRepeated=diagExcess=0;
     }
-    void OnApplicationQuit(){quitting=true;FlushDiagnosticCounts(Time.realtimeSinceStartup);Diag("INFO","jogo.encerrando","Unity solicitou encerramento.");ResumeClock();StopDiagnostics();}
+    void OnApplicationQuit(){quitting=true;ResumeClock();ReleaseWorld();FlushDiagnosticCounts(Time.realtimeSinceStartup);Diag("INFO","jogo.encerrando","Unity solicitou encerramento.");ResumeClock();StopDiagnostics();}
     void Awake(){
         d=this;OpenDiagnostics();roomType=AccessTools.TypeByName("SilksongMultiplayer.RoomManager");if(roomType==null)throw new InvalidOperationException("XvX ausente");
         roomId=AccessTools.Field(roomType,"currentRoomID");
@@ -239,7 +335,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     bool Partner(){return IdentitySafe() && Pair()==pair && Read("hello")==mode+"|"+partnerNonce && Read("ack")==nonce;}
     bool Allowed(int index){
         string binding=Binding(index);
-        if(binding=="")return !active || slot==index && Partner();
+        if(binding=="")return (!Virtual(index) && !active) || active && slot==index && Partner();
         return active && slot==index && binding==Tag() && Partner();
     }
     static bool ChooseNew(object __instance,MethodBase __originalMethod,bool __0,bool __1){
@@ -259,24 +355,31 @@ public sealed partial class Dupla : BaseUnityPlugin {
             if(embedded!=""){if(binding!="" && binding!=embedded){Tell("O vínculo do slot diverge do save.");return false;}binding=embedded;}
         }
         bool two=IdentitySafe();
-        if(!two){if(binding!=""||wantedNew||focusedSlot>=0){Tell("Entre em uma sala com a dupla original antes de abrir este slot.");return false;}return true;}
+        if(!two){if(Virtual(index)||binding!=""||wantedNew||focusedSlot>=0){Tell("Entre em uma sala com a dupla original antes de abrir este slot.");return false;}return true;}
         if(!fresh && binding==""){Tell("Este save é solo. Para jogar em dupla, comecem em slots vazios.");return false;}
         if(fresh && binding!=""){Tell("Esse slot já pertence a uma campanha. Use um slot vazio.");return false;}
         if(!fresh && (!binding.StartsWith(Pair()+".",StringComparison.Ordinal)|| !Id(binding.Substring(binding.LastIndexOf('.')+1)))){Tell("Este save pertence a outra dupla.");return false;}
+        if(!Host() && !acceptingOffer){Tell("O anfitrião escolhe a campanha");return false;}
         if(launch!=null){Tell("Aguardando a escolha do outro jogador…");return false;}
         Reset();slot=index;pair=Pair();campaign=fresh?"":binding.Substring(binding.LastIndexOf('.')+1);
         mode=fresh?"new-"+args[0]+"-"+args[1]:"load-"+campaign;nonce=NewId();
         launch=delegate{if(fresh && GameManager.instance.profileID!=index)throw new InvalidOperationException("O slot selecionado mudou.");focusedSlot=-1;wantedNew=false;invoking=true;try{call.Invoke(target,args);}finally{invoking=false;}};
-        Send("hello",mode+"|"+nonce);Send("ack","");Tell("Aguardando a dupla escolher a mesma campanha e modo…");expires=Time.realtimeSinceStartup+60;
+        if(Host())Send("offer17",lobby+"|"+pair+"|"+mode+"|"+nonce);
+        stageStart=Time.unscaledTime;Send("hello",mode+"|"+nonce);Send("ack","");Tell("Aguardando a dupla escolher a mesma campanha e modo…");expires=Time.realtimeSinceStartup+60;
         return false;
     }
     void Reset(){
-        if(lobby.IsValid()){try{Send("hello","");Send("ack","");}catch(InvalidOperationException){}}
-        ResumeClock();launch=null;active=hydrated=enteredWorld=exiting=false;slot=-1;campaign=pair=session=nonce=partnerNonce=mode="";occurrences.Clear();
+        if(acceptedOffer!="" && lobby.IsValid() && !active){var old=acceptedOffer.Split('|');if(old.Length==4)Send("decline17",old[3]);}
+        if(lobby.IsValid()){try{Send("offer17","");Send("accept17","");Send("hello","");Send("ack","");}catch(InvalidOperationException){}}
+        MenuInput(false);acceptedOffer=offer="";waitingWorld=false;ResumeClock();ReleaseWorld();launch=null;active=hydrated=enteredWorld=exiting=false;slot=-1;campaign=pair=session=nonce=partnerNonce=mode="";occurrences.Clear();
     }
     void Update(){
         if(quitting)return;
-        if(duoPage && pager && launch==null){
+        MenuInput(HasModal() && SceneManager.GetActiveScene().name=="Menu_Title");
+        if(offer!="" && (Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.JoystickButton0)))ReplyOffer(true);
+        else if(offer!="" && (Input.GetKeyDown(KeyCode.Escape)||Input.GetKeyDown(KeyCode.JoystickButton1)))ReplyOffer(false);
+        else if(launch!=null && (Input.GetKeyDown(KeyCode.Escape)||Input.GetKeyDown(KeyCode.JoystickButton1)))Reset();
+        if(duoPage && pager && !HasModal()){
             if(Input.GetKeyDown(KeyCode.PageUp)||Input.GetKeyDown(KeyCode.JoystickButton4))ChangePage(-1);
             if(Input.GetKeyDown(KeyCode.PageDown)||Input.GetKeyDown(KeyCode.JoystickButton5))ChangePage(1);
         }
@@ -284,20 +387,24 @@ public sealed partial class Dupla : BaseUnityPlugin {
         if(diagWriter!=null && now-diagWindow>=15)FlushDiagnosticCounts(now);
         ReadLanguage();
         TickMenu(now);
-        if(launch==null && !active)return;
         try {
+            WatchHost(now);
+            if(launch==null && !active)return;
             if(launch!=null){
                 if(now>=expires || !IdentitySafe() || Pair()!=pair){Reset();Tell("A dupla não confirmou. Confira a sala e selecione o slot novamente.");return;}
+                if((Host() && Read("decline17")==nonce) || (!Host() && (acceptedOffer=="" || acceptedOffer!=Read("offer17")))){Reset();Tell("A dupla não confirmou. Confira a sala e selecione o slot novamente.");return;}
                 var hello=Read("hello").Split('|');
                 if(hello.Length!=2||hello[0]!=mode||!Id(hello[1]))return;
+                if(Host() && Read("accept17")!=nonce+"|"+hello[1])return;
+                if(!Host() && !acceptedOffer.EndsWith("|"+hello[1],StringComparison.Ordinal))return;
                 partnerNonce=hello[1];Send("ack",partnerNonce);if(Read("ack")!=nonce)return;
                 session=Hash(self.m_SteamID<peer.m_SteamID?nonce+partnerNonce:partnerNonce+nonce);
                 if(campaign=="")campaign=session;if(!mode.StartsWith("new-"))Bind(Tag());RememberPartner();active=true;lastPulse="";seenPulseAt=now;nextPulse=0;
                 Diag("INFO","dupla.confirmada","Iniciando a campanha.");
-                Action start=launch;launch=null;start();Tell("Dupla confirmada. Boa jornada!");return;
+                Action start=launch;launch=null;waitingWorld=true;worldDeadline=now+120;MenuInput(false);start();Tell("Dupla confirmada. Boa jornada!");return;
             }
             // XvX normally pumps Steam in FixedUpdate, which stops at timeScale zero.
-            if(paused && Time.timeScale==0 && SteamUser.BLoggedOn())SteamAPI.RunCallbacks();
+            if((paused || holdingWorld) && Time.timeScale==0 && SteamUser.BLoggedOn())SteamAPI.RunCallbacks();
             if(!GameManager.instance)return;
             if(!GameManager.instance.IsMenuScene())enteredWorld=true;
             else if(enteredWorld){Reset();return;}
@@ -310,8 +417,16 @@ public sealed partial class Dupla : BaseUnityPlugin {
             }
             if(lobby.IsValid() && SteamUser.BLoggedOn() && now>=nextPulse){Send("pulse",session+"|"+NewId());nextPulse=now+2;}
             var pulse=partner?Read("pulse"):"";if(pulse.StartsWith(session+"|") && pulse!=lastPulse){lastPulse=pulse;seenPulseAt=now;}
-            if(!partner || now-seenPulseAt>15){
-                if(interrupted<0){interrupted=now;oldScale=Time.timeScale;Time.timeScale=0;paused=true;Diag("AVISO","rede.pausa","identidade_confirmada="+partner+" segundos_sem_sinal="+(now-seenPulseAt).ToString("F1"));Logger.LogWarning("Reconexão iniciada. Confirmação da dupla: "+partner+"; segundos desde o último sinal: "+(now-seenPulseAt).ToString("F1"));}
+            if(waitingWorld && partner){
+                if(enteredWorld && hydrated && !GameManager.instance.IsInSceneTransition){
+                    if(!holdingWorld && !paused && Time.timeScale>0){worldScale=Time.timeScale;Time.timeScale=0;holdingWorld=true;}
+                    Send("world17",session);
+                    if(Read("world17")==session){if(Host())Send("offer17","");ReleaseWorld();waitingWorld=false;Diag("INFO","dupla.carregada","Ambos os mundos prontos.");}
+                }
+                if(waitingWorld && now>=worldDeadline){ExitPair();return;}
+            }
+            if(!partner || now-seenPulseAt>(waitingWorld?65:15)){
+                if(interrupted<0){ReleaseWorld();interrupted=now;oldScale=Time.timeScale;Time.timeScale=0;paused=true;Diag("AVISO","rede.pausa","identidade_confirmada="+partner+" segundos_sem_sinal="+(now-seenPulseAt).ToString("F1"));Logger.LogWarning("Reconexão iniciada. Confirmação da dupla: "+partner+"; segundos desde o último sinal: "+(now-seenPulseAt).ToString("F1"));}
                 if(now-interrupted>=45){Diag("AVISO","rede.tempo_esgotado","45 segundos aguardando reconexão.");ExitPair();return;}
                 Tell("Reconectando à dupla… A campanha está pausada.");return;
             }
@@ -320,7 +435,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         }catch(Exception e){Diag("ERRO","campanha.excecao",e.ToString());Logger.LogError(e);if(active)ExitPair();else {Reset();Tell("Não foi possível preparar o save da dupla.");}}
     }
     void ExitPair(){
-        if(exiting)return;ResumeClock();exiting=true;Tell("A sessão da dupla terminou. Voltando ao menu.");
+        if(exiting)return;waitingWorld=false;MenuInput(false);ResumeClock();ReleaseWorld();exiting=true;Tell("A sessão da dupla terminou. Voltando ao menu.");
         if(GameManager.instance){GameManager.instance.ReturnToMainMenuNoSave();}if(!enteredWorld)Reset();
     }
     static bool GuardNew(GameManager __instance){bool ok=d.Allowed(__instance.profileID) && (d.active || !d.IdentitySafe());if(!ok)d.Tell("Confirme o novo jogo com a dupla no menu.");return ok;}
@@ -328,18 +443,20 @@ public sealed partial class Dupla : BaseUnityPlugin {
     static bool GuardLoad(int __0){return d.Allowed(__0);}
     static bool GuardRead(int __0,Action<bool> __1){if(d.Allowed(__0))return true;if(__1!=null)__1(false);return false;}
     static bool GuardContinue(GameManager __instance){return d.Allowed(__instance.profileID);}
-    static bool GuardData(object __0,int __1){
+    static bool GuardData(object __0,int __1,out bool __state){
+        __state=false;
         if(!d.Allowed(__1))return false;var data=__0 as SaveGameData;if(data==null)return true;
-        string tag=Embedded(data.sceneData);if(tag=="" || d.active && d.slot==__1 && tag==Tag() && d.Partner())return true;
-        int previous=d.slot;d.slot=__1;try{if(d.Binding(__1)=="")d.Bind(tag);}finally{d.slot=previous;}d.Tell("Este save requer a dupla original.");return false;
+        string tag=Embedded(data.sceneData);if(tag=="" && !Virtual(__1) && d.Binding(__1)=="" || d.active && d.slot==__1 && tag==Tag() && d.Partner()){__state=true;return true;}
+        int previous=d.slot;d.slot=__1;try{if(tag!="" && tag!="invalid" && d.Binding(__1)=="")d.Bind(tag);}finally{d.slot=previous;}d.Tell("Este save requer a dupla original.");return false;
     }
-    static void Loaded(object __0,int __1){if(__0 is SaveGameData && d.active && d.slot==__1 && d.Allowed(__1))d.hydrated=true;}
+    static void Loaded(object __0,int __1,bool __state){if(__state && __0 is SaveGameData && d.active && d.slot==__1 && d.Allowed(__1))d.hydrated=true;}
     static void Stamp(int __0,SaveGameData __result){if(d.active && d.hydrated && __0==d.slot && __result!=null)WriteRow(__result.sceneData,Marker,Tag());}
     static bool GuardWrite(int __0,Action<bool> __3){if(d.Allowed(__0) && (!d.active||!d.exiting && !d.paused))return true;if(__3!=null)__3(false);return false;}
     static void ClearSlot(int __0,ref Action<bool> __1){var p=d.LockPath(__0);var cb=__1;__1=delegate(bool ok){if(ok){if(File.Exists(p))File.Delete(p);d.displayedBindings.Remove(__0);d.RetireLegacySlot(__0);}if(cb!=null)cb(ok);};}
 
     static bool Door(string key){return key.Length<=120 && new[]{"door","gate","hatch","trapdoor","shortcut"}.Any(x=>key.IndexOf(x,StringComparison.OrdinalIgnoreCase)>=0) && new[]{"close","lock","reset"}.All(x=>key.ToLowerInvariant().Replace("unlocked","").IndexOf(x,StringComparison.OrdinalIgnoreCase)<0);}
     static string Encode(string s){return Convert.ToBase64String(Encoding.UTF8.GetBytes(s));}
+    int doorCursor;string doorScene="";
     int liveScene=-1;float refreshObjects;PersistentBoolItem[] liveDoors=new PersistentBoolItem[0];
     void SyncWorld(){
         var pd=PlayerData.instance;if(pd==null)return;
@@ -380,7 +497,15 @@ public sealed partial class Dupla : BaseUnityPlugin {
         table=map[scene] as IDictionary;var ids=new List<string>();
         if(table!=null)foreach(DictionaryEntry e in table){string id=e.Key as string;object item=e.Value;
             if(id!=null && Door(id) && !(bool)item.GetType().GetField("IsSemiPersistent").GetValue(item) && (bool)item.GetType().GetField("Value").GetValue(item))ids.Add(Encode(id));}
-        ids.Sort(StringComparer.Ordinal);var packed=String.Join(",",ids.ToArray());if(packed.Length<7600)Send(key,session+"|"+packed);
+        ids.Sort(StringComparer.Ordinal);
+        if(scene!=doorScene || doorCursor>=ids.Count){doorScene=scene;doorCursor=0;}
+        var pageData=new StringBuilder();
+        while(doorCursor<ids.Count){
+            string id=ids[doorCursor];if(pageData.Length+id.Length+1>7300)break;
+            if(pageData.Length>0)pageData.Append(',');
+            pageData.Append(id);doorCursor++;
+        }
+        Send(key,session+"|"+pageData.ToString());
     }
     static void Gate(Component __instance,MethodBase __originalMethod,ref IEnumerator __result){
         if(!d.active||__result==null)return;
@@ -391,7 +516,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     }
     IEnumerator WaitForBoth(IEnumerator original,Component owner,string key,int count,string current){
         string channel="v"+key.Substring(0,16),ticket=current+"."+count;
-        bool host=self.m_SteamID<peer.m_SteamID;uint start=0;float last=-10;
+        bool host=Host();uint start=0;float last=-10;
         try{
             while(active && !exiting && session==current && owner){
                 if(!Partner() || paused){yield return null;continue;}
@@ -407,7 +532,11 @@ public sealed partial class Dupla : BaseUnityPlugin {
                 if(Time.realtimeSinceStartup-last>4){Tell("Aguardando a dupla chegar à mesma sequência…");last=Time.realtimeSinceStartup;}
                 yield return null;
             }
-            while(active && !exiting && current==session && owner && original.MoveNext())yield return original.Current;
+            while(active && !exiting && current==session && owner){
+                if(paused || waitingWorld){yield return null;continue;}
+                if(!original.MoveNext())break;
+                yield return original.Current;
+            }
         }finally{var disposable=original as IDisposable;if(disposable!=null)disposable.Dispose();}
     }
 }

@@ -117,8 +117,8 @@ public sealed partial class Dupla {
         // Place the partner name between the inventory and location panels.
         var band=new GameObject("Dupla • parceiro",typeof(RectTransform),typeof(CanvasRenderer),typeof(Image));
         var r=(RectTransform)band.transform;r.SetParent(card.transform,false);
-        r.anchorMin=new Vector2(.08f,.39f);r.anchorMax=new Vector2(.92f,.51f);r.offsetMin=r.offsetMax=Vector2.zero;
-        var shade=band.GetComponent<Image>();shade.raycastTarget=false;shade.color=new Color(.02f,.025f,.04f,.32f);
+        r.anchorMin=new Vector2(.07f,.37f);r.anchorMax=new Vector2(.93f,.54f);r.offsetMin=r.offsetMax=Vector2.zero;
+        var shade=band.GetComponent<Image>();shade.raycastTarget=false;shade.color=new Color(.02f,.025f,.04f,.68f);
         var child=new GameObject("Nome",typeof(RectTransform),typeof(CanvasRenderer),typeof(Text));var label=(RectTransform)child.transform;
         label.SetParent(r,false);label.anchorMin=Vector2.zero;label.anchorMax=Vector2.one;label.offsetMin=new Vector2(5,1);label.offsetMax=new Vector2(-5,-1);
         text=child.GetComponent<Text>();text.font=modelText.font;text.fontStyle=modelText.fontStyle;text.material=modelText.material;
@@ -146,7 +146,7 @@ public sealed partial class Dupla {
                 var native=card.newGameText.GetComponentInChildren<Text>(true);
                 if(native){
                     if(!originalEmpty.ContainsKey(native))originalEmpty[native]=native.text;
-                    string caption=tag!=""?L("Campanha vinculada"):together?L("Nova dupla"):lobby.IsValid()?L("Convidar"):L("Criar sala");
+                    string caption=tag!=""?L("Campanha vinculada"):together?(Host()?L("Nova dupla"):L("Aguardando confirmação")):lobby.IsValid()?L("Convidar"):L("Criar sala");
                     if(native.text!=caption)native.text=caption;
                 }
             }
@@ -162,7 +162,7 @@ public sealed partial class Dupla {
     }
     static bool SubmitProfile(SaveSlotButton __instance){
         if(!d.duoPage)return true;
-        if(d.launch!=null || Time.unscaledTime<d.navigationAfter)return false;
+        if(d.HasModal() || Time.unscaledTime<d.navigationAfter)return false;
         var state=__instance.saveFileState.ToString();
         if(state=="NotStarted" || state=="OperationInProgress")return false;
         if(state!="Empty" && state!="LoadedStats")return true;
@@ -175,6 +175,7 @@ public sealed partial class Dupla {
             else d.Tell("Aguarde a conexão com a Steam.");
             return false;
         }
+        if(!d.Host()){d.Tell("O anfitrião escolhe a campanha");return false;}
         if(tag!="" && !tag.StartsWith(d.Pair()+".",StringComparison.Ordinal)){d.Tell("Este perfil pertence a outra dupla.");return false;}
         d.wantedNew=state=="Empty";d.focusedSlot=__instance.SaveSlotIndex;return true;
     }
@@ -308,6 +309,14 @@ public sealed partial class Dupla {
         {"<color=#FFCC55>Confira se o Radmin está na rede do anfitrião\ne se o firewall dele permite a porta TCP/UDP do jogo.</color>\n",new string[]{"<color=#FFCC55>Confira se o Radmin está na rede do anfitrião\ne se o firewall dele permite a porta TCP/UDP do jogo.</color>\n","<color=#FFCC55>Check the host’s Radmin network and TCP/UDP firewall rules.</color>\n","<color=#FFCC55>Vérifiez le réseau Radmin de l’hôte et son pare-feu TCP/UDP.</color>\n","<color=#FFCC55>Verifica la rete Radmin e il firewall TCP/UDP dell’host.</color>\n","<color=#FFCC55>Radmin-Netzwerk und TCP/UDP-Firewall des Hosts prüfen.</color>\n","<color=#FFCC55>Comprueba la red Radmin y el cortafuegos TCP/UDP del anfitrión.</color>\n","<color=#FFCC55>ホストの Radmin ネットワークと TCP/UDP ファイアウォールを確認してください。</color>\n","<color=#FFCC55>호스트의 Radmin 네트워크와 TCP/UDP 방화벽을 확인하세요.</color>\n","<color=#FFCC55>Проверьте сеть Radmin хоста и правила TCP/UDP его брандмауэра.</color>\n","<color=#FFCC55>请检查房主的 Radmin 网络及 TCP/UDP 防火墙。</color>\n","<color=#FFCC55>請確認房主的 Radmin 網路及 TCP/UDP 防火牆。</color>\n"}},
         {"Inicialização pela biblioteca Steam",new string[]{"Inicialização pela biblioteca Steam","Launch from your Steam library","Lancement depuis la bibliothèque Steam","Avvio dalla libreria Steam","Start aus der Steam-Bibliothek","Inicio desde la biblioteca de Steam","Steam ライブラリから起動","Steam 라이브러리에서 실행","Запуск из библиотеки Steam","从 Steam 库启动","從 Steam 收藏庫啟動"}},
         {"Reconexão e nomes dos parceiros",new string[]{"Reconexão e nomes dos parceiros","Reconnection and partner names","Reconnexion et noms des partenaires","Riconnessione e nomi dei compagni","Wiederverbindung und Partnernamen","Reconexión y nombres de compañeros","再接続とパートナー名","재연결 및 파트너 이름","Переподключение и имена напарников","重连与搭档名称","重新連線與搭檔名稱"}},
+        {"Convite de campanha",new string[]{"Convite de campanha","Campaign invitation","Invitation de campagne","Invito alla campagna","Kampagneneinladung","Invitación de campaña","キャンペーンへの招待","캠페인 초대","Приглашение в кампанию","战役邀请","戰役邀請"}},
+        {"Confirmar",new string[]{"Confirmar","Confirm","Confirmer","Conferma","Bestätigen","Confirmar","確認","확인","Подтвердить","确认","確認"}},
+        {"Aguardando confirmação",new string[]{"Aguardando confirmação","Waiting for confirmation","En attente de confirmation","In attesa di conferma","Warte auf Bestätigung","Esperando confirmación","確認待ち","확인 대기 중","Ожидание подтверждения","等待确认","等待確認"}},
+        {"Carregando a dupla",new string[]{"Carregando a dupla","Waiting for both players to load","En attente du chargement des deux joueurs","In attesa del caricamento di entrambi","Warte auf beide Spieler","Esperando la carga de ambos jugadores","二人の読み込みを待っています","두 플레이어의 로딩 대기 중","Ожидание загрузки обоих игроков","等待双方加载","等待雙方載入"}},
+        {"Morte permanente",new string[]{"Morte permanente","Permadeath","Mort permanente","Morte permanente","Permanenter Tod","Muerte permanente","永久死亡","영구 사망","Перманентная смерть","永久死亡","永久死亡"}},
+        {"Desafio de chefes",new string[]{"Desafio de chefes","Boss rush","Défi des boss","Sfida dei boss","Boss-Ansturm","Desafío de jefes","ボスラッシュ","보스 러시","Испытание боссами","首领挑战","頭目挑戰"}},
+        {"Espaço de campanha indisponível",new string[]{"Espaço de campanha indisponível","Campaign slot unavailable","Emplacement indisponible","Slot campagna non disponibile","Kampagnenplatz nicht verfügbar","Ranura no disponible","セーブ枠が利用できません","캠페인 슬롯 사용 불가","Ячейка кампании недоступна","战役存档位不可用","戰役存檔欄位無法使用"}},
+        {"O anfitrião escolhe a campanha",new string[]{"O anfitrião escolhe a campanha","The host chooses the campaign","L’hôte choisit la campagne","L’host sceglie la campagna","Der Host wählt die Kampagne","El anfitrión elige la campaña","ホストがキャンペーンを選択します","호스트가 캠페인을 선택합니다","Кампанию выбирает хозяин лобби","房主选择战役","房主選擇戰役"}},
     };
     static readonly string[] langs={"PT","EN","FR","IT","DE","ES","JA","KO","RU","ZH","ZH_TW"};
     static int languageIndex=1;
@@ -386,7 +395,7 @@ public sealed partial class Dupla {
         news.SetActive(startRow.isActiveAndEnabled && startRow.IsInteractable() && !duoPage);
         newsTitle.font=newsBody.font=modelText.font;
         newsTitle.text=L("Novidades")+"   ·   Multiplayer "+Info.Metadata.Version.ToString(3);
-        newsBody.text="• "+L("Reconexão e nomes dos parceiros");
+        newsBody.text="• "+L("O anfitrião escolhe a campanha")+"\n• "+L("Convite de campanha")+" · "+L("Confirmar");
     }
 
 }
