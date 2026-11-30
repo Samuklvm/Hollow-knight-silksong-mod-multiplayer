@@ -12,11 +12,11 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
 
 // All Steam and Unity operations run on the main thread.
 [BepInDependency("com.XvX")]
-[BepInPlugin("br.xvx.dupla", "Campanha em dupla", "1.5.0")]
+[BepInPlugin("br.xvx.dupla", "Campanha em dupla", "1.6.0")]
 public sealed partial class Dupla : BaseUnityPlugin {
     static Dupla d;
     const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
@@ -41,17 +41,18 @@ public sealed partial class Dupla : BaseUnityPlugin {
     static bool Id(string s){Guid g;return Guid.TryParseExact(s,"N",out g);}
     
     void Tell(string s){notice=s;expires=Time.realtimeSinceStartup+7;}
-    void OnGUI(){if((launch!=null || active && Time.realtimeSinceStartup<expires) && GUI.Button(new Rect(15,64,140,28),launch!=null?"Cancelar espera":"Sair da campanha")){if(active)ExitPair();else Reset();}
-        if(Time.realtimeSinceStartup<expires || launch!=null)GUI.Box(new Rect(15,15,Mathf.Min(600,Screen.width-30),46),notice);}
+    void OnGUI(){if((launch!=null || active && Time.realtimeSinceStartup<expires) && GUI.Button(new Rect(15,64,140,28),L(launch!=null?"Cancelar espera":"Sair da campanha"))){if(active)ExitPair();else Reset();}
+        if(Time.realtimeSinceStartup<expires || launch!=null)GUI.Box(new Rect(15,15,Mathf.Min(600,Screen.width-30),46),notice=="Selecione o slot {0} da campanha escolhida."?String.Format(L(notice),focusedSlot):L(notice));}
     void Awake(){
         d=this;roomType=AccessTools.TypeByName("SilksongMultiplayer.RoomManager");if(roomType==null)throw new InvalidOperationException("XvX ausente");
         roomId=AccessTools.Field(roomType,"currentRoomID");
         using(var flagsReader=new StreamReader(typeof(Dupla).Assembly.GetManifestResourceStream("DuoFlags.txt")))
         while(!flagsReader.EndOfStream){
             string k=flagsReader.ReadLine();
-            var f=typeof(PlayerData).GetField(k,F);if(f==null||f.FieldType!=typeof(bool))throw new InvalidDataException(k);flags.Add(f);
+            var f=typeof(PlayerData).GetField(k,F);if(f==null||f.FieldType!=typeof(bool)){Logger.LogWarning("Indicador indisponível nesta versão: "+k);flags.Add(null);continue;}flags.Add(f);
         }
         var h=new Harmony("br.xvx.dupla");
+        InstallTitle(h);
         Hook(h,typeof(UnityEngine.UI.SaveSlotButton),"OnSubmit","SubmitProfile",null);
         Hook(h,typeof(UIManager),"UIReturnToMainMenu","ReturnFromProfiles",null);
         Hook(h,typeof(UIManager),"UIGoToMainMenu","ReturnFromProfiles",null);
@@ -131,7 +132,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     bool Choose(int index,bool fresh,object target,MethodBase call,object[] args){
         if(invoking)return true;
         if(fresh && !wantedNew && IdentitySafe()){Tell("Use Campanhas em dupla → Nova campanha no menu inicial.");return false;}
-        if(!fresh && focusedSlot>=0 && focusedSlot!=index){Tell("Selecione o slot "+focusedSlot+" da campanha escolhida.");return false;}
+        if(!fresh && focusedSlot>=0 && focusedSlot!=index){Tell("Selecione o slot {0} da campanha escolhida.");return false;}
         string binding=Binding(index);
         if(!fresh && args.Length>1 && args[1] is SaveGameData){
             string embedded=Embedded(((SaveGameData)args[1]).sceneData);
@@ -159,6 +160,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
             if(Input.GetKeyDown(KeyCode.PageDown)||Input.GetKeyDown(KeyCode.JoystickButton5))ChangePage(1);
         }
         float now=Time.realtimeSinceStartup;if(now<poll)return;poll=now+.2f;
+        ReadLanguage();
         TickMenu(now);
         if(launch==null && !active)return;
         try {
@@ -219,7 +221,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         string bits=Read("flags");byte[] mask=new byte[(flags.Count+7)/8];byte[] remote=null;
         if(bits.StartsWith(session+"|")){try{remote=Convert.FromBase64String(bits.Substring(33));}catch(FormatException){}}
         for(int i=0;i<flags.Count;i++){
-            var f=flags[i];bool val=(bool)f.GetValue(pd);
+            var f=flags[i];if(f==null)continue;bool val=(bool)f.GetValue(pd);
             if(!val && remote!=null && remote.Length==mask.Length && (remote[i/8]&(1<<(i%8)))!=0){pd.SetBool(f.Name,true);val=true;}
             if(val)mask[i/8]|=(byte)(1<<(i%8));
         }

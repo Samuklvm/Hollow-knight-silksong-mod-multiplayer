@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using HarmonyLib;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Linq;
 using System.Collections;
 using System.Collections.Generic;
@@ -51,11 +54,11 @@ public sealed partial class Dupla {
     }
     void InsertEntry(){
         var parent=startRow.transform.parent;var start=(RectTransform)startRow.transform;
-        var rows=parent.GetComponentsInChildren<MenuButton>(true).Where(b=>b.transform.parent==parent && b!=startRow).ToArray();
+        var rows=parent.GetComponentsInChildren<MenuButton>(true).Where(b=>b.transform.parent==parent && b!=startRow && b.isActiveAndEnabled).ToArray();
         var below=rows.Where(b=>((RectTransform)b.transform).localPosition.y<start.localPosition.y-1)
                       .OrderByDescending(b=>b.transform.localPosition.y).FirstOrDefault();
         var next=startRow.navigation.selectOnDown;
-        var button=CopyRow(parent,"Campanhas em dupla",OpenMenu);entry=button.gameObject;
+        var button=CopyRow(parent,L("Campanhas em dupla"),OpenMenu);entry=button.gameObject;
         entry.transform.SetSiblingIndex(start.GetSiblingIndex()+1);
         var layout=parent.GetComponent<LayoutGroup>();var r=(RectTransform)entry.transform;
         if(layout && layout.isActiveAndEnabled)LayoutRebuilder.MarkLayoutForRebuild((RectTransform)parent);
@@ -81,7 +84,7 @@ public sealed partial class Dupla {
         bool restore=duoPage;duoPage=false;
         if(pager){pager.SetActive(false);Destroy(pager);pager=null;}
         if(restore && GameManager.instance && UIManager.instance)LoadCards(false);
-        if(profileTitle && profileTitle.text=="Campanhas em dupla")profileTitle.text=originalTitle;
+        if(profileTitle)profileTitle.text=originalTitle;
         profileTitle=null;
         foreach(var item in originalEmpty)if(item.Key)item.Key.text=item.Value;
         originalEmpty.Clear();
@@ -92,6 +95,7 @@ public sealed partial class Dupla {
     void TickMenu(float now){
         if(now<menuTick)return;menuTick=now+.3f;
         var ui=UIManager.instance;
+        if(news && (!startRow || !startRow.isActiveAndEnabled || duoPage || active || SceneManager.GetActiveScene().name!="Menu_Title"))news.SetActive(false);
         if(!ui || active || SceneManager.GetActiveScene().name!="Menu_Title"){if(duoPage)LeavePage();return;}
         if(duoPage && ui.saveProfileScreen && ui.saveProfileScreen.gameObject.activeInHierarchy &&
             ui.saveProfileScreen.alpha>.05f){UpdateProfiles(ui);return;}
@@ -99,10 +103,11 @@ public sealed partial class Dupla {
             startRow=ui.mainMenuButtons.startButton;modelText=startRow.GetComponentInChildren<Text>(true);
             if(modelText)InsertEntry();
         }
+        if(entry && startRow)RefreshTitle();
     }
     string PartnerOnCard(string tag){
-        var halves=tag.Split('.');if(halves.Length!=2 || !Id(halves[1]))return "Vínculo indisponível";
-        var ids=halves[0].Split('-');if(ids.Length!=2)return "Vínculo indisponível";
+        var halves=tag.Split('.');if(halves.Length!=2 || !Id(halves[1]))return L("Vínculo indisponível");
+        var ids=halves[0].Split('-');if(ids.Length!=2)return L("Vínculo indisponível");
         string me=self.ToString();
         try{if(SteamUser.BLoggedOn())me=SteamUser.GetSteamID().ToString();}catch(InvalidOperationException){}
         return ids[0]==me?PeerName(ids[1]):ids[1]==me?PeerName(ids[0]):PeerName(ids[0])+" + "+PeerName(ids[1]);
@@ -126,7 +131,7 @@ public sealed partial class Dupla {
             profileTitle=ui.saveProfileTitle.GetComponentInChildren<Text>(true);
             if(profileTitle)originalTitle=profileTitle.text;
         }
-        if(profileTitle && profileTitle.text!="Campanhas em dupla")profileTitle.text="Campanhas em dupla";
+        if(profileTitle && profileTitle.text!=L("Campanhas em dupla"))profileTitle.text=L("Campanhas em dupla");
         ShowPager(ui);bool together=IdentitySafe();string pairHere=together?Pair():"";
         foreach(var card in ui.saveProfileScreen.GetComponentsInChildren<SaveSlotButton>(false)){
             string tag;int index=card.SaveSlotIndex;string state=card.saveFileState.ToString();
@@ -141,7 +146,7 @@ public sealed partial class Dupla {
                 var native=card.newGameText.GetComponentInChildren<Text>(true);
                 if(native){
                     if(!originalEmpty.ContainsKey(native))originalEmpty[native]=native.text;
-                    string caption=tag!=""?"Campanha vinculada":together?"Nova dupla":lobby.IsValid()?"Convidar":"Criar sala";
+                    string caption=tag!=""?L("Campanha vinculada"):together?L("Nova dupla"):lobby.IsValid()?L("Convidar"):L("Criar sala");
                     if(native.text!=caption)native.text=caption;
                 }
             }
@@ -151,7 +156,7 @@ public sealed partial class Dupla {
                 continue;
             }
             label=CardCaption(card);label.transform.parent.gameObject.SetActive(true);
-            string value=tag.Length==0?"Vínculo indisponível":PartnerOnCard(tag)+"\n"+(together && tag.StartsWith(pairHere+".",StringComparison.Ordinal)?"Dupla conectada":"Dupla ausente");
+            string value=tag.Length==0?L("Vínculo indisponível"):PartnerOnCard(tag)+"\n"+(together && tag.StartsWith(pairHere+".",StringComparison.Ordinal)?L("Dupla conectada"):L("Dupla ausente"));
             if(label.text!=value)label.text=value;
         }
     }
@@ -173,4 +178,213 @@ public sealed partial class Dupla {
         if(tag!="" && !tag.StartsWith(d.Pair()+".",StringComparison.Ordinal)){d.Tell("Este perfil pertence a outra dupla.");return false;}
         d.wantedNew=state=="Empty";d.focusedSlot=__instance.SaveSlotIndex;return true;
     }
+    static readonly Dictionary<string,string[]> words=new Dictionary<string,string[]>(StringComparer.Ordinal){
+        {"Campanhas em dupla",new string[]{"Campanhas em dupla","Co-op campaigns","Campagnes en duo","Campagne in coppia","Koop-Kampagnen","Campañas en pareja","協力キャンペーン","협동 캠페인","Совместные кампании","双人战役","雙人戰役"}},
+        {"Novidades",new string[]{"Novidades","What's new","Nouveautés","Novità","Neuerungen","Novedades","更新内容","업데이트 소식","Что нового","更新内容","更新內容"}},
+        {"Menu no idioma do jogo",new string[]{"Menu no idioma do jogo","Menus follow the game language","Menus dans la langue du jeu","Menu nella lingua del gioco","Menüs in der Spielsprache","Menús en el idioma del juego","ゲームの言語に合わせたメニュー","게임 언어에 맞춘 메뉴","Меню на языке игры","菜单跟随游戏语言","選單跟隨遊戲語言"}},
+        {"Convites nos cartões de campanha",new string[]{"Convites nos cartões de campanha","Invite from a campaign slot","Invitation depuis une sauvegarde","Inviti dagli slot campagna","Einladen über Kampagnenplätze","Invitaciones desde las ranuras","セーブ枠から招待","캠페인 슬롯에서 초대","Приглашение из ячейки сохранения","从战役存档邀请","從戰役存檔邀請"}},
+        {"Campanha vinculada",new string[]{"Campanha vinculada","Linked campaign","Campagne liée","Campagna collegata","Verknüpfte Kampagne","Campaña vinculada","連携済みキャンペーン","연결된 캠페인","Привязанная кампания","已绑定战役","已綁定戰役"}},
+        {"Nova dupla",new string[]{"Nova dupla","New co-op game","Nouvelle partie en duo","Nuova partita in coppia","Neues Koop-Spiel","Nueva partida en pareja","新しい協力プレイ","새 협동 게임","Новая совместная игра","新建双人游戏","新增雙人遊戲"}},
+        {"Convidar",new string[]{"Convidar","Invite","Inviter","Invita","Einladen","Invitar","招待","초대","Пригласить","邀请","邀請"}},
+        {"Criar sala",new string[]{"Criar sala","Create lobby","Créer un salon","Crea stanza","Lobby erstellen","Crear sala","ロビーを作成","로비 만들기","Создать лобби","创建房间","建立房間"}},
+        {"Vínculo indisponível",new string[]{"Vínculo indisponível","Partner unavailable","Partenaire indisponible","Partner non disponibile","Partner nicht verfügbar","Compañero no disponible","パートナー不明","파트너 정보 없음","Напарник недоступен","搭档信息不可用","搭檔資訊無法顯示"}},
+        {"Dupla conectada",new string[]{"Dupla conectada","Partner online","Partenaire en ligne","Partner online","Partner online","Compañero en línea","パートナー接続中","파트너 접속 중","Напарник в сети","搭档在线","搭檔在線"}},
+        {"Dupla ausente",new string[]{"Dupla ausente","Partner offline","Partenaire hors ligne","Partner offline","Partner offline","Compañero desconectado","パートナー未接続","파트너 오프라인","Напарник не в сети","搭档离线","搭檔離線"}},
+        {"Anterior",new string[]{"Anterior","Previous","Précédente","Precedente","Zurück","Anterior","前へ","이전","Назад","上一页","上一頁"}},
+        {"Próxima",new string[]{"Próxima","Next","Suivante","Successiva","Weiter","Siguiente","次へ","다음","Далее","下一页","下一頁"}},
+        {"Página",new string[]{"Página","Page","Page","Pagina","Seite","Página","ページ","페이지","Страница","页","頁"}},
+        {"Cancelar espera",new string[]{"Cancelar espera","Cancel wait","Annuler l’attente","Annulla attesa","Warten abbrechen","Cancelar espera","待機を中止","대기 취소","Отменить ожидание","取消等待","取消等待"}},
+        {"Sair da campanha",new string[]{"Sair da campanha","Leave campaign","Quitter la campagne","Lascia la campagna","Kampagne verlassen","Salir de la campaña","キャンペーンを退出","캠페인 나가기","Выйти из кампании","离开战役","離開戰役"}},
+        {"Convide o parceiro da campanha.",new string[]{"Convide o parceiro da campanha.","Invite your campaign partner.","Invitez votre partenaire.","Invita il tuo partner.","Lade deinen Partner ein.","Invita a tu compañero.","パートナーを招待してください。","캠페인 파트너를 초대하세요.","Пригласите напарника.","请邀请战役搭档。","請邀請戰役搭檔。"}},
+        {"Após criar a sala, selecione o cartão para convidar seu parceiro.",new string[]{"Após criar a sala, selecione o cartão para convidar seu parceiro.","Select the slot again to invite your partner.","Sélectionnez à nouveau la sauvegarde pour inviter votre partenaire.","Seleziona di nuovo lo slot per invitare il partner.","Wähle den Platz erneut, um deinen Partner einzuladen.","Selecciona otra vez la ranura para invitar a tu compañero.","もう一度セーブ枠を選んで招待してください。","슬롯을 다시 선택해 파트너를 초대하세요.","Снова выберите ячейку, чтобы пригласить напарника.","再次选择存档以邀请搭档。","再次選取存檔以邀請搭檔。"}},
+        {"Aguarde a conexão com a Steam.",new string[]{"Aguarde a conexão com a Steam.","Connecting to Steam…","Connexion à Steam…","Connessione a Steam…","Verbindung mit Steam wird hergestellt…","Conectando con Steam…","Steam に接続中…","Steam 연결 중…","Подключение к Steam…","正在连接 Steam…","正在連線至 Steam…"}},
+        {"Este perfil pertence a outra dupla.",new string[]{"Este perfil pertence a outra dupla.","This profile belongs to another pair.","Ce profil appartient à un autre duo.","Questo profilo appartiene a un’altra coppia.","Dieses Profil gehört einem anderen Duo.","Este perfil pertenece a otra pareja.","このプロフィールは別のペアのものです。","다른 두 플레이어의 프로필입니다.","Этот профиль принадлежит другой паре.","此档案属于其他搭档。","此檔案屬於其他搭檔。"}},
+        {"Use um espaço livre da campanha em dupla.",new string[]{"Use um espaço livre da campanha em dupla.","Choose an empty co-op slot.","Choisissez un emplacement libre en duo.","Scegli uno slot cooperativo libero.","Wähle einen freien Koop-Platz.","Elige una ranura cooperativa vacía.","空の協力セーブ枠を選んでください。","빈 협동 슬롯을 선택하세요.","Выберите пустую ячейку для совместной игры.","请选择空的双人存档位。","請選擇空的雙人存檔欄位。"}},
+        {"Este perfil é solo. Escolha um espaço vazio para criar uma campanha.",new string[]{"Este perfil é solo. Escolha um espaço vazio para criar uma campanha.","Solo save. Choose an empty co-op slot.","Sauvegarde solo. Choisissez un emplacement libre en duo.","Salvataggio singolo. Scegli uno slot cooperativo libero.","Einzelspielstand. Wähle einen freien Koop-Platz.","Partida individual. Elige una ranura cooperativa vacía.","ソロ用データです。空の協力セーブ枠を選んでください。","싱글 저장 파일입니다. 빈 협동 슬롯을 선택하세요.","Одиночное сохранение. Выберите пустую ячейку для совместной игры.","这是单人存档。请选择空的双人存档位。","這是單人存檔。請選擇空的雙人存檔欄位。"}},
+        {"Use Campanhas em dupla → Nova campanha no menu inicial.",new string[]{"Use Campanhas em dupla → Nova campanha no menu inicial.","Open Co-op campaigns and choose an empty slot.","Ouvrez Campagnes en duo et choisissez un emplacement libre.","Apri Campagne in coppia e scegli uno slot libero.","Öffne Koop-Kampagnen und wähle einen freien Platz.","Abre Campañas en pareja y elige una ranura vacía.","協力キャンペーンから空の枠を選んでください。","협동 캠페인에서 빈 슬롯을 선택하세요.","Откройте совместные кампании и выберите пустую ячейку.","打开双人战役并选择空存档位。","開啟雙人戰役並選擇空存檔欄位。"}},
+        {"Selecione o slot {0} da campanha escolhida.",new string[]{"Selecione o slot {0} da campanha escolhida.","Select slot {0} for this campaign.","Sélectionnez l’emplacement {0} de cette campagne.","Seleziona lo slot {0} della campagna.","Wähle Platz {0} für diese Kampagne.","Elige la ranura {0} de esta campaña.","このキャンペーンの枠 {0} を選んでください。","이 캠페인의 슬롯 {0}을 선택하세요.","Выберите ячейку {0} этой кампании.","请选择此战役的存档位 {0}。","請選擇此戰役的存檔欄位 {0}。"}},
+        {"O vínculo do slot diverge do save.",new string[]{"O vínculo do slot diverge do save.","Slot and save belong to different campaigns.","L’emplacement et la sauvegarde correspondent à des campagnes différentes.","Slot e salvataggio appartengono a campagne diverse.","Platz und Spielstand gehören zu verschiedenen Kampagnen.","La ranura y la partida pertenecen a campañas distintas.","セーブ枠とデータのキャンペーンが一致しません。","슬롯과 저장 파일의 캠페인이 다릅니다.","Ячейка и сохранение относятся к разным кампаниям.","存档位与存档的战役不一致。","存檔欄位與存檔的戰役不一致。"}},
+        {"Entre em uma sala com a dupla original antes de abrir este slot.",new string[]{"Entre em uma sala com a dupla original antes de abrir este slot.","Join a lobby with your original partner to open this slot.","Rejoignez votre partenaire d’origine pour ouvrir cette sauvegarde.","Entra in stanza con il partner originale per aprire lo slot.","Tritt der Lobby deines ursprünglichen Partners bei.","Entra en una sala con tu compañero original para abrir esta ranura.","元のパートナーと同じロビーに入ってください。","처음 함께한 파트너와 로비에 입장하세요.","Войдите в лобби с прежним напарником, чтобы открыть ячейку.","请与原搭档进入同一房间后打开存档。","請與原搭檔進入同一房間後開啟存檔。"}},
+        {"Aguardando a escolha do outro jogador…",new string[]{"Aguardando a escolha do outro jogador…","Waiting for your partner’s choice…","En attente du choix du partenaire…","In attesa della scelta del partner…","Warte auf die Auswahl des Partners…","Esperando la elección de tu compañero…","相手の選択を待っています…","파트너의 선택을 기다리는 중…","Ожидание выбора напарника…","等待搭档选择…","等待搭檔選擇…"}},
+        {"Aguardando a dupla escolher a mesma campanha e modo…",new string[]{"Aguardando a dupla escolher a mesma campanha e modo…","Waiting for both players to select the same campaign and mode…","En attente du même choix de campagne et de mode…","In attesa che entrambi scelgano la stessa campagna e modalità…","Beide müssen dieselbe Kampagne und denselben Modus wählen…","Esperando a que ambos elijan la misma campaña y modo…","二人が同じキャンペーンとモードを選ぶのを待っています…","두 사람이 같은 캠페인과 모드를 선택하기를 기다리는 중…","Ожидание выбора одинаковой кампании и режима…","等待双方选择相同的战役和模式…","等待雙方選擇相同的戰役與模式…"}},
+        {"A dupla não confirmou. Confira a sala e selecione o slot novamente.",new string[]{"A dupla não confirmou. Confira a sala e selecione o slot novamente.","No confirmation. Check the lobby and select the slot again.","Confirmation manquante. Vérifiez le salon et resélectionnez la sauvegarde.","Conferma mancante. Controlla la stanza e riseleziona lo slot.","Bestätigung fehlt. Prüfe die Lobby und wähle den Platz erneut.","Falta confirmación. Comprueba la sala y vuelve a elegir la ranura.","確認できませんでした。ロビーを確認し枠を選び直してください。","확인되지 않았습니다. 로비를 확인하고 슬롯을 다시 선택하세요.","Нет подтверждения. Проверьте лобби и снова выберите ячейку.","未获确认。请检查房间并重新选择存档。","未獲確認。請檢查房間並重新選取存檔。"}},
+        {"Dupla confirmada. Boa jornada!",new string[]{"Dupla confirmada. Boa jornada!","Partner confirmed. Safe travels!","Duo confirmé. Bon voyage !","Coppia confermata. Buon viaggio!","Duo bestätigt. Gute Reise!","¡Pareja confirmada! ¡Buen viaje!","ペアを確認しました。よい旅を！","파트너 확인 완료. 즐거운 여행 되세요!","Напарник подтверждён. Счастливого пути!","搭档已确认。旅途愉快！","搭檔已確認。旅途愉快！"}},
+        {"Reconectando à dupla… A campanha está pausada.",new string[]{"Reconectando à dupla… A campanha está pausada.","Reconnecting… Campaign paused.","Reconnexion… Campagne en pause.","Riconnessione… Campagna in pausa.","Verbindung wird wiederhergestellt… Kampagne pausiert.","Reconectando… Campaña en pausa.","再接続中… キャンペーンを一時停止しました。","재연결 중… 캠페인이 일시 정지되었습니다.","Восстановление связи… Кампания приостановлена.","正在重连… 战役已暂停。","正在重新連線… 戰役已暫停。"}},
+        {"Dupla reconectada.",new string[]{"Dupla reconectada.","Partner reconnected.","Partenaire reconnecté.","Partner riconnesso.","Partner wieder verbunden.","Compañero reconectado.","再接続しました。","파트너가 다시 연결되었습니다.","Связь с напарником восстановлена.","搭档已重新连接。","搭檔已重新連線。"}},
+        {"Não foi possível preparar o save da dupla.",new string[]{"Não foi possível preparar o save da dupla.","Could not prepare the co-op save.","Impossible de préparer la sauvegarde en duo.","Impossibile preparare il salvataggio cooperativo.","Koop-Spielstand konnte nicht vorbereitet werden.","No se pudo preparar la partida cooperativa.","協力セーブを準備できませんでした。","협동 저장 파일을 준비할 수 없습니다.","Не удалось подготовить совместное сохранение.","无法准备双人存档。","無法準備雙人存檔。"}},
+        {"A sessão da dupla terminou. Voltando ao menu.",new string[]{"A sessão da dupla terminou. Voltando ao menu.","Session ended. Returning to the menu.","Session terminée. Retour au menu.","Sessione terminata. Ritorno al menu.","Sitzung beendet. Zurück zum Menü.","Sesión terminada. Volviendo al menú.","セッションが終了しました。メニューに戻ります。","세션이 종료되었습니다. 메뉴로 돌아갑니다.","Сеанс завершён. Возврат в меню.","会话已结束。正在返回菜单。","連線已結束。正在返回選單。"}},
+        {"Confirme o novo jogo com a dupla no menu.",new string[]{"Confirme o novo jogo com a dupla no menu.","Confirm the new game together in the menu.","Confirmez la nouvelle partie à deux dans le menu.","Confermate insieme la nuova partita nel menu.","Bestätigt das neue Spiel gemeinsam im Menü.","Confirmen la nueva partida juntos en el menú.","メニューで二人とも新規ゲームを確定してください。","메뉴에서 두 사람 모두 새 게임을 확인하세요.","Вместе подтвердите новую игру в меню.","请双方在菜单中确认新游戏。","請雙方在選單中確認新遊戲。"}},
+        {"Este save requer a dupla original.",new string[]{"Este save requer a dupla original.","This save requires the original pair.","Cette sauvegarde nécessite le duo d’origine.","Serve la coppia originale per questo salvataggio.","Dieser Spielstand erfordert das ursprüngliche Duo.","Esta partida requiere la pareja original.","このセーブには元のペアが必要です。","처음 함께한 두 플레이어가 필요합니다.","Для сохранения нужны оба прежних игрока.","此存档需要原来的两位玩家。","此存檔需要原來的兩位玩家。"}},
+        {"Aguardando a dupla chegar à mesma sequência…",new string[]{"Aguardando a dupla chegar à mesma sequência…","Waiting for your partner to reach the cutscene…","En attente du partenaire pour la cinématique…","In attesa del partner per la sequenza…","Warte am Start der Zwischensequenz auf den Partner…","Esperando a tu compañero para la escena…","パートナーがイベントに到着するのを待っています…","파트너가 컷신에 도착하기를 기다리는 중…","Ожидание напарника у начала сцены…","等待搭档到达过场动画触发点…","等待搭檔抵達過場動畫觸發點…"}},
+        {"Geral",new string[]{"Geral","General","Général","Generale","Allgemein","General","一般","일반","Общие","常规","一般"}},
+        {"Ativar PvP",new string[]{"Ativar PvP","Enable PvP","Activer le JcJ","Attiva PvP","PvP aktivieren","Activar JcJ","対人戦を有効化","PvP 활성화","Включить PvP","开启对战","啟用對戰"}},
+        {"Mostrar recados",new string[]{"Mostrar recados","Show messages","Afficher les messages","Mostra messaggi","Nachrichten anzeigen","Mostrar mensajes","メッセージを表示","메시지 표시","Показывать сообщения","显示留言","顯示留言"}},
+        {"Diagnóstico",new string[]{"Diagnóstico","Diagnostics","Diagnostic","Diagnostica","Diagnose","Diagnóstico","診断","진단","Диагностика","诊断","診斷"}},
+        {"Mostrar diagnóstico",new string[]{"Mostrar diagnóstico","Show diagnostics","Afficher le diagnostic","Mostra diagnostica","Diagnose anzeigen","Mostrar diagnóstico","診断を表示","진단 표시","Показывать диагностику","显示诊断","顯示診斷"}},
+        {"Rede",new string[]{"Rede","Network","Réseau","Rete","Netzwerk","Red","ネットワーク","네트워크","Сеть","网络","網路"}},
+        {"Intervalo de sincronização dos jogadores",new string[]{"Intervalo de sincronização dos jogadores","Player sync interval","Intervalle de synchro des joueurs","Intervallo sincronizzazione giocatori","Spieler-Synchronisationsintervall","Intervalo de sincronización de jugadores","プレイヤー同期間隔","플레이어 동기화 간격","Интервал синхронизации игроков","玩家同步间隔","玩家同步間隔"}},
+        {"Intervalo de sincronização dos inimigos",new string[]{"Intervalo de sincronização dos inimigos","Enemy sync interval","Intervalle de synchro des ennemis","Intervallo sincronizzazione nemici","Gegner-Synchronisationsintervall","Intervalo de sincronización de enemigos","敵の同期間隔","적 동기화 간격","Интервал синхронизации врагов","敌人同步间隔","敵人同步間隔"}},
+        {"Usar servidor de retransmissão",new string[]{"Usar servidor de retransmissão","Use relay server","Utiliser un serveur relais","Usa server di inoltro","Relayserver verwenden","Usar servidor de retransmisión","中継サーバーを使用","릴레이 서버 사용","Использовать ретранслятор","使用中继服务器","使用中繼伺服器"}},
+        {"Endereço do servidor",new string[]{"Endereço do servidor","Server address","Adresse du serveur","Indirizzo del server","Serveradresse","Dirección del servidor","サーバーアドレス","서버 주소","Адрес сервера","服务器地址","伺服器位址"}},
+        {"Hospedar em rede local",new string[]{"Hospedar em rede local","Host on LAN","Héberger en réseau local","Ospita in LAN","Im LAN hosten","Alojar en red local","LAN でホスト","LAN 호스팅","Создать игру в LAN","局域网主持","在區域網路主持"}},
+        {"Porta da rede local",new string[]{"Porta da rede local","LAN port","Port réseau local","Porta LAN","LAN-Port","Puerto LAN","LAN ポート","LAN 포트","Порт LAN","局域网端口","區域網路連接埠"}},
+        {"IP divulgado na rede local",new string[]{"IP divulgado na rede local","Advertised LAN IP","IP locale annoncée","IP LAN comunicato","Bekanntgegebene LAN-IP","IP LAN anunciada","通知する LAN IP","공개 LAN IP","Объявленный IP в LAN","广播的局域网 IP","公布的區域網路 IP"}},
+        {"Usar UDP para posições",new string[]{"Usar UDP para posições","Use UDP for positions","Positions via UDP","Posizioni via UDP","Positionen über UDP","Posiciones por UDP","位置情報に UDP を使用","위치 전송에 UDP 사용","Позиции по UDP","通过 UDP 发送位置","透過 UDP 傳送位置"}},
+        {"Intervalo de atualização da cena",new string[]{"Intervalo de atualização da cena","Scene update interval","Intervalle de mise à jour de scène","Intervallo aggiornamento scena","Szenen-Aktualisierungsintervall","Intervalo de actualización de escena","シーン更新間隔","장면 갱신 간격","Интервал обновления сцены","场景更新间隔","場景更新間隔"}},
+        {"Intervalo de atualização do visual",new string[]{"Intervalo de atualização do visual","Skin update interval","Intervalle de mise à jour d’apparence","Intervallo aggiornamento aspetto","Skin-Aktualisierungsintervall","Intervalo de actualización del aspecto","スキン更新間隔","스킨 갱신 간격","Интервал обновления облика","外观更新间隔","外觀更新間隔"}},
+        {"Vida extra dos chefes",new string[]{"Vida extra dos chefes","Extra boss health","Santé supplémentaire des boss","Salute extra dei boss","Zusätzliche Boss-Lebenspunkte","Salud adicional de jefes","ボスの追加体力","보스 추가 체력","Дополнительное здоровье боссов","首领额外生命值","頭目額外生命值"}},
+        {"Vida extra dos inimigos",new string[]{"Vida extra dos inimigos","Extra enemy health","Santé supplémentaire des ennemis","Salute extra dei nemici","Zusätzliche Gegner-Lebenspunkte","Salud adicional de enemigos","敵の追加体力","적 추가 체력","Дополнительное здоровье врагов","敌人额外生命值","敵人額外生命值"}},
+        {"Aparência",new string[]{"Aparência","Appearance","Apparence","Aspetto","Aussehen","Aspecto","外観","외형","Внешний вид","外观","外觀"}},
+        {"Nome do visual",new string[]{"Nome do visual","Skin name","Nom de l’apparence","Nome aspetto","Skinname","Nombre del aspecto","スキン名","스킨 이름","Название облика","外观名称","外觀名稱"}},
+        {"Convidar amigos",new string[]{"Convidar amigos","Invite friends","Inviter des amis","Invita amici","Freunde einladen","Invitar amigos","フレンドを招待","친구 초대","Пригласить друзей","邀请好友","邀請好友"}},
+        {"Jogadores",new string[]{"Jogadores","Players","Joueurs","Giocatori","Spieler","Jugadores","プレイヤー","플레이어","Игроки","玩家","玩家"}},
+        {" na sala: ",new string[]{" na sala: "," in lobby: "," dans le salon : "," in stanza: "," in der Lobby: "," en la sala: ","（ロビー）: "," (로비): "," в лобби: ","（房间）: ","（房間）: "}},
+        {"ID da sala: ",new string[]{"ID da sala: ","Lobby ID: ","ID du salon : ","ID stanza: ","Lobby-ID: ","ID de sala: ","ロビー ID: ","로비 ID: ","ID лобби: ","房间 ID: ","房間 ID: "}},
+        {"Deixe um recado… (Enter para enviar / Esc para cancelar)",new string[]{"Deixe um recado… (Enter para enviar / Esc para cancelar)","Leave a message… (Enter to send / Esc to cancel)","Message… (Entrée pour envoyer / Échap pour annuler)","Messaggio… (Invio per inviare / Esc per annullare)","Nachricht… (Enter zum Senden / Esc zum Abbrechen)","Mensaje… (Intro para enviar / Esc para cancelar)","メッセージ…（Enter で送信 / Esc で取消）","메시지… (Enter 전송 / Esc 취소)","Сообщение… (Enter — отправить / Esc — отменить)","留言…（Enter 发送 / Esc 取消）","留言…（Enter 傳送 / Esc 取消）"}},
+        {"(Nenhum outro jogador na sala)",new string[]{"(Nenhum outro jogador na sala)","(No other players in the lobby)","(Aucun autre joueur dans le salon)","(Nessun altro giocatore nella stanza)","(Keine weiteren Spieler in der Lobby)","(No hay otros jugadores en la sala)","（他のプレイヤーはいません）","(로비에 다른 플레이어가 없습니다)","(В лобби нет других игроков)","（房间内没有其他玩家）","（房間內沒有其他玩家）"}},
+        {"Latência e perda de pacotes",new string[]{"Latência e perda de pacotes","Latency and packet loss","Latence et perte de paquets","Latenza e perdita di pacchetti","Latenz und Paketverlust","Latencia y pérdida de paquetes","遅延とパケット損失","지연 및 패킷 손실","Задержка и потеря пакетов","延迟与丢包","延遲與封包遺失"}},
+        {"Medindo…",new string[]{"Medindo…","Measuring…","Mesure…","Misurazione…","Messung…","Midiendo…","計測中…","측정 중…","Измерение…","测量中…","測量中…"}},
+        {"Sem conexão",new string[]{"Sem conexão","Disconnected","Déconnecté","Disconnesso","Getrennt","Sin conexión","未接続","연결 끊김","Нет соединения","未连接","未連線"}},
+        {"Perda",new string[]{"Perda","Loss","Perte","Perdita","Verlust","Pérdida","損失","손실","Потери","丢包","封包遺失"}},
+        {"Permite que os jogadores causem dano uns aos outros.",new string[]{"Permite que os jogadores causem dano uns aos outros.","Players can damage each other.","Les joueurs peuvent se blesser mutuellement.","I giocatori possono danneggiarsi a vicenda.","Spieler können einander verletzen.","Los jugadores pueden hacerse daño entre sí.","プレイヤー同士でダメージを与えられます。","플레이어 간 피해를 허용합니다.","Игроки могут ранить друг друга.","玩家可以互相造成伤害。","玩家可互相造成傷害。"}},
+        {"Exibe os recados deixados por outros jogadores.",new string[]{"Exibe os recados deixados por outros jogadores.","Display messages left by other players.","Affiche les messages des autres joueurs.","Mostra i messaggi degli altri giocatori.","Zeigt Nachrichten anderer Spieler.","Muestra mensajes de otros jugadores.","他のプレイヤーのメッセージを表示します。","다른 플레이어의 메시지를 표시합니다.","Показывает сообщения других игроков.","显示其他玩家的留言。","顯示其他玩家的留言。"}},
+        {"Exibe informações de diagnóstico na tela.",new string[]{"Exibe informações de diagnóstico na tela.","Display multiplayer diagnostics on screen.","Affiche le diagnostic à l’écran.","Mostra la diagnostica a schermo.","Zeigt die Diagnose im Spiel.","Muestra el diagnóstico en pantalla.","診断情報を画面に表示します。","화면에 진단 정보를 표시합니다.","Выводит диагностику на экран.","在屏幕上显示诊断信息。","在畫面上顯示診斷資訊。"}},
+        {"Intervalo entre os envios da posição dos jogadores. Recomendação: de 10 a 20 envios por segundo.",new string[]{"Intervalo entre os envios da posição dos jogadores. Recomendação: de 10 a 20 envios por segundo.","Time between player updates. Recommended: 10–20 updates/s.","Délai entre envois. Conseil : 10 à 20 envois/s.","Tempo fra invii. Consigliati 10–20 invii/s.","Zeit zwischen Updates. Empfohlen: 10–20 pro Sekunde.","Tiempo entre envíos. Se recomiendan 10–20 por segundo.","プレイヤー更新の間隔。毎秒10～20回を推奨。","플레이어 갱신 간격. 초당 10~20회 권장.","Интервал отправки позиций. Рекомендуется 10–20 раз/с.","玩家位置发送间隔。建议每秒 10–20 次。","玩家位置傳送間隔。建議每秒 10–20 次。"}},
+        {"Intervalo entre os envios da posição dos inimigos. Recomendação: 10 envios por segundo.",new string[]{"Intervalo entre os envios da posição dos inimigos. Recomendação: 10 envios por segundo.","Time between enemy updates. Recommended: 10 updates/s.","Délai entre envois ennemis. Conseil : 10 envois/s.","Intervallo nemici. Consigliati 10 invii/s.","Zeit zwischen Gegnerupdates. Empfohlen: 10 pro Sekunde.","Intervalo para enemigos. Se recomiendan 10 envíos/s.","敵の更新間隔。毎秒10回を推奨。","적 갱신 간격. 초당 10회 권장.","Интервал обновления врагов. Рекомендуется 10 раз/с.","敌人更新间隔。建议每秒 10 次。","敵人更新間隔。建議每秒 10 次。"}},
+        {"Usa um servidor de retransmissão no lugar da conexão direta pela Steam. Indicado para salas grandes (por exemplo, 30 jogadores). Vale para as salas que você cria. Ao entrar em outra sala, você usa a configuração do anfitrião.",new string[]{"Usa um servidor de retransmissão no lugar da conexão direta pela Steam. Indicado para salas grandes (por exemplo, 30 jogadores). Vale para as salas que você cria. Ao entrar em outra sala, você usa a configuração do anfitrião.","Use a relay for large lobbies. The host chooses the transport.","Utilise un relais pour les grands salons. L’hôte choisit le transport.","Usa un relay per stanze grandi. Decide l’host.","Relay für große Lobbys. Der Host bestimmt die Verbindung.","Usa un servidor de retransmisión para salas grandes. Lo elige el anfitrión.","大人数のロビー向けの中継接続。ホストが選択します。","대형 로비용 릴레이입니다. 호스트가 선택합니다.","Ретранслятор для больших лобби. Подключение выбирает хост.","大型房间可使用中继。连接方式由房主选择。","大型房間可使用中繼。連線方式由房主選擇。"}},
+        {"Endereço no formato IP:porta. Usado quando a retransmissão está ativada.",new string[]{"Endereço no formato IP:porta. Usado quando a retransmissão está ativada.","Relay address in IP:port format.","Adresse du relais au format IP:port.","Indirizzo relay nel formato IP:porta.","Relay-Adresse im Format IP:Port.","Dirección del servidor en formato IP:puerto.","中継先を IP:ポートで指定します。","IP:포트 형식의 릴레이 주소입니다.","Адрес ретранслятора в формате IP:порт.","中继地址，格式为 IP:端口。","中繼位址，格式為 IP:連接埠。"}},
+        {"Hospeda a sala no seu PC usando a rede local ou uma VPN como o Radmin. Tem prioridade sobre o servidor de retransmissão. Só o anfitrião precisa ativar: os convidados entram pelo convite da Steam. Se o Windows solicitar, permita o acesso do jogo no firewall.",new string[]{"Hospeda a sala no seu PC usando a rede local ou uma VPN como o Radmin. Tem prioridade sobre o servidor de retransmissão. Só o anfitrião precisa ativar: os convidados entram pelo convite da Steam. Se o Windows solicitar, permita o acesso do jogo no firewall.","Host on LAN or VPN. Guests join by Steam invitation.","Hébergement via LAN ou VPN. Les invités rejoignent via Steam.","Ospita via LAN o VPN. Gli ospiti entrano su invito Steam.","Per LAN oder VPN hosten. Gäste treten über Steam bei.","Aloja por LAN o VPN. Los invitados entran mediante Steam.","LAN または VPN でホストし、Steam で招待します。","LAN 또는 VPN에서 호스팅하고 Steam으로 초대합니다.","Игра по LAN или VPN. Вход по приглашению Steam.","通过局域网或 VPN 主持，客人通过 Steam 邀请加入。","透過區域網路或 VPN 主持，來賓透過 Steam 邀請加入。"}},
+        {"Porta usada pelo servidor local para TCP e UDP.",new string[]{"Porta usada pelo servidor local para TCP e UDP.","TCP and UDP port for the local server.","Port TCP et UDP du serveur local.","Porta TCP e UDP del server locale.","TCP- und UDP-Port des lokalen Servers.","Puerto TCP y UDP del servidor local.","ローカルサーバーの TCP/UDP ポート。","로컬 서버의 TCP 및 UDP 포트입니다.","Порт TCP и UDP локального сервера.","本地服务器的 TCP/UDP 端口。","本機伺服器的 TCP/UDP 連接埠。"}},
+        {"IP que os convidados usam para se conectar. Deixe em branco para detectar automaticamente. O mod procura primeiro um IP 26.x.x.x do Radmin VPN e depois um endereço da rede local.",new string[]{"IP que os convidados usam para se conectar. Deixe em branco para detectar automaticamente. O mod procura primeiro um IP 26.x.x.x do Radmin VPN e depois um endereço da rede local.","Leave empty for automatic detection. Radmin VPN takes priority.","Laissez vide pour la détection automatique. Priorité à Radmin VPN.","Lascia vuoto per il rilevamento automatico. Priorità a Radmin VPN.","Leer lassen für automatische Erkennung. Radmin VPN hat Vorrang.","Déjalo vacío para detección automática. Radmin VPN tiene prioridad.","空欄で自動検出。Radmin VPN が優先されます。","비워 두면 자동 감지합니다. Radmin VPN이 우선됩니다.","Оставьте пустым для автоопределения. Приоритет у Radmin VPN.","留空自动检测，优先使用 Radmin VPN。","留空自動偵測，優先使用 Radmin VPN。"}},
+        {"Envia posições por UDP. Se houver muita perda de pacotes, desative para usar TCP. A entrega será garantida, mas pode haver pequenos atrasos ou travamentos.",new string[]{"Envia posições por UDP. Se houver muita perda de pacotes, desative para usar TCP. A entrega será garantida, mas pode haver pequenos atrasos ou travamentos.","Send positions over UDP. Disable to use TCP if packets are lost.","Positions par UDP. Désactivez pour utiliser TCP en cas de pertes.","Invia posizioni via UDP. Disattiva per usare TCP in caso di perdite.","Positionen über UDP senden. Bei Verlusten deaktivieren für TCP.","Envía posiciones por UDP. Desactívalo para usar TCP si hay pérdidas.","位置を UDP で送信。損失が多い場合は無効にして TCP を使用。","UDP로 위치를 전송합니다. 손실이 많으면 꺼서 TCP를 사용하세요.","Передача позиций по UDP. При потерях отключите для перехода на TCP.","使用 UDP 发送位置。丢包时可关闭以使用 TCP。","使用 UDP 傳送位置。遺失封包時可關閉以使用 TCP。"}},
+        {"Tempo em segundos entre confirmações de quem controla a cena. Os pacotes são pequenos, inclusive em salas cheias.",new string[]{"Tempo em segundos entre confirmações de quem controla a cena. Os pacotes são pequenos, inclusive em salas cheias.","Seconds between scene authority updates.","Secondes entre confirmations du contrôle de scène.","Secondi fra le conferme del controllo scena.","Sekunden zwischen Aktualisierungen der Szenenzuständigkeit.","Segundos entre confirmaciones del control de escena.","シーン制御の確認間隔（秒）。","장면 제어권 갱신 간격(초).","Интервал проверки управления сценой в секундах.","场景控制权确认间隔（秒）。","場景控制權確認間隔（秒）。"}},
+        {"Tempo em segundos entre os reenvios do nome do visual. Como ele muda pouco, pode ser reenviado com menos frequência que a cena.",new string[]{"Tempo em segundos entre os reenvios do nome do visual. Como ele muda pouco, pode ser reenviado com menos frequência que a cena.","Seconds between skin name updates.","Secondes entre envois du nom d’apparence.","Secondi fra gli invii del nome aspetto.","Sekunden zwischen Skin-Aktualisierungen.","Segundos entre envíos del nombre del aspecto.","スキン名の送信間隔（秒）。","스킨 이름 전송 간격(초).","Интервал обновления названия облика в секундах.","外观名称更新间隔（秒）。","外觀名稱更新間隔（秒）。"}},
+        {"Multiplicador de vida por jogador adicional. Use 0 para manter a vida original ou 1 para acrescentar 100% da vida base a cada jogador extra.",new string[]{"Multiplicador de vida por jogador adicional. Use 0 para manter a vida original ou 1 para acrescentar 100% da vida base a cada jogador extra.","Extra boss health per additional player. 0 = none; 1 = full base health.","Santé de boss par joueur en plus. 0 = aucune ; 1 = santé de base.","Salute extra dei boss per giocatore aggiuntivo. 0 = nulla, 1 = salute base.","Zusätzliche Boss-LP pro weiterem Spieler. 0 = keine, 1 = volle Basis-LP.","Salud extra del jefe por jugador adicional. 0 = ninguna, 1 = salud base.","追加プレイヤーごとのボス体力。0 は追加なし、1 は基本体力分。","추가 플레이어당 보스 체력. 0은 추가 없음, 1은 기본 체력만큼 추가.","Здоровье босса за дополнительного игрока. 0 — без прибавки, 1 — базовое здоровье.","每位额外玩家增加的首领生命。0 不增加，1 增加一倍基础生命。","每位額外玩家增加的頭目生命。0 不增加，1 增加一倍基礎生命。"}},
+        {"Multiplicador de vida dos inimigos comuns por jogador adicional. Use 0 para manter a vida original ou 1 para acrescentar 100% da vida base a cada jogador extra.",new string[]{"Multiplicador de vida dos inimigos comuns por jogador adicional. Use 0 para manter a vida original ou 1 para acrescentar 100% da vida base a cada jogador extra.","Extra enemy health per additional player. 0 = none; 1 = full base health.","Santé des ennemis par joueur en plus. 0 = aucune ; 1 = santé de base.","Salute extra dei nemici per giocatore aggiuntivo. 0 = nulla, 1 = salute base.","Zusätzliche Gegner-LP pro weiterem Spieler. 0 = keine, 1 = volle Basis-LP.","Salud extra del enemigo por jugador adicional. 0 = ninguna, 1 = salud base.","追加プレイヤーごとの敵体力。0 は追加なし、1 は基本体力分。","추가 플레이어당 적 체력. 0은 추가 없음, 1은 기본 체력만큼 추가.","Здоровье врага за дополнительного игрока. 0 — без прибавки, 1 — базовое здоровье.","每位额外玩家增加的敌人生命。0 不增加，1 增加一倍基础生命。","每位額外玩家增加的敵人生命。0 不增加，1 增加一倍基礎生命。"}},
+        {"Nome da pasta do visual em BepInEx/plugins/XvX/skin/. Use um nome único e inclua a versão, por exemplo, abcd123.",new string[]{"Nome da pasta do visual em BepInEx/plugins/XvX/skin/. Use um nome único e inclua a versão, por exemplo, abcd123.","Skin folder inside BepInEx/plugins/XvX/skin/. Include a version in its name.","Dossier dans BepInEx/plugins/XvX/skin/. Ajoutez une version au nom.","Cartella in BepInEx/plugins/XvX/skin/. Includi la versione nel nome.","Ordner unter BepInEx/plugins/XvX/skin/. Version im Namen angeben.","Carpeta en BepInEx/plugins/XvX/skin/. Incluye la versión en el nombre.","BepInEx/plugins/XvX/skin/ 内のフォルダー名。バージョンを含めます。","BepInEx/plugins/XvX/skin/ 안의 폴더 이름에 버전을 넣으세요.","Папка в BepInEx/plugins/XvX/skin/. Укажите версию в названии.","BepInEx/plugins/XvX/skin/ 内的文件夹，请在名称中加入版本。","BepInEx/plugins/XvX/skin/ 內的資料夾，請在名稱中加入版本。"}},
+        {"Este save é solo. Para jogar em dupla, comecem em slots vazios.",new string[]{"Este save é solo. Para jogar em dupla, comecem em slots vazios.","Solo save. Choose an empty co-op slot.","Sauvegarde solo. Choisissez un emplacement libre en duo.","Salvataggio singolo. Scegli uno slot cooperativo libero.","Einzelspielstand. Wähle einen freien Koop-Platz.","Partida individual. Elige una ranura cooperativa vacía.","ソロ用データです。空の協力セーブ枠を選んでください。","싱글 저장 파일입니다. 빈 협동 슬롯을 선택하세요.","Одиночное сохранение. Выберите пустую ячейку для совместной игры.","这是单人存档。请选择空的双人存档位。","這是單人存檔。請選擇空的雙人存檔欄位。"}},
+        {"Esse slot já pertence a uma campanha. Use um slot vazio.",new string[]{"Esse slot já pertence a uma campanha. Use um slot vazio.","Choose an empty co-op slot.","Choisissez un emplacement libre en duo.","Scegli uno slot cooperativo libero.","Wähle einen freien Koop-Platz.","Elige una ranura cooperativa vacía.","空の協力セーブ枠を選んでください。","빈 협동 슬롯을 선택하세요.","Выберите пустую ячейку для совместной игры.","请选择空的双人存档位。","請選擇空的雙人存檔欄位。"}},
+        {"Este save pertence a outra dupla.",new string[]{"Este save pertence a outra dupla.","This profile belongs to another pair.","Ce profil appartient à un autre duo.","Questo profilo appartiene a un’altra coppia.","Dieses Profil gehört einem anderen Duo.","Este perfil pertenece a otra pareja.","このプロフィールは別のペアのものです。","다른 두 플레이어의 프로필입니다.","Этот профиль принадлежит другой паре.","此档案属于其他搭档。","此檔案屬於其他搭檔。"}},
+        {"<b>Latência e perda de pacotes</b> (F7 para fechar)\n",new string[]{"<b>Latência e perda de pacotes</b> (F7 para fechar)\n","<b>Latency and packet loss</b> · F7\n","<b>Latence et perte de paquets</b> · F7\n","<b>Latenza e perdita di pacchetti</b> · F7\n","<b>Latenz und Paketverlust</b> · F7\n","<b>Latencia y pérdida de paquetes</b> · F7\n","<b>遅延とパケット損失</b> · F7\n","<b>지연 및 패킷 손실</b> · F7\n","<b>Задержка и потеря пакетов</b> · F7\n","<b>延迟与丢包</b> · F7\n","<b>延遲與封包遺失</b> · F7\n"}},
+        {": <color=#999999>Medindo…</color>\n",new string[]{": <color=#999999>Medindo…</color>\n",": <color=#999999>Measuring…</color>\n",": <color=#999999>Mesure…</color>\n",": <color=#999999>Misurazione…</color>\n",": <color=#999999>Messung…</color>\n",": <color=#999999>Midiendo…</color>\n",": <color=#999999>計測中…</color>\n",": <color=#999999>측정 중…</color>\n",": <color=#999999>Измерение…</color>\n",": <color=#999999>测量中…</color>\n",": <color=#999999>測量中…</color>\n"}},
+        {"<color=#FF5555>Sem conexão",new string[]{"<color=#FF5555>Sem conexão","<color=#FF5555>Disconnected","<color=#FF5555>Déconnecté","<color=#FF5555>Disconnesso","<color=#FF5555>Getrennt","<color=#FF5555>Sin conexión","<color=#FF5555>未接続","<color=#FF5555>연결 끊김","<color=#FF5555>Нет соединения","<color=#FF5555>未连接","<color=#FF5555>未連線"}},
+        {"<color={0}>{1:F0} ms  Perda: {2:F0}%</color>",new string[]{"<color={0}>{1:F0} ms  Perda: {2:F0}%</color>","<color={0}>{1:F0} ms  Loss: {2:F0}%</color>","<color={0}>{1:F0} ms  Perte: {2:F0}%</color>","<color={0}>{1:F0} ms  Perdita: {2:F0}%</color>","<color={0}>{1:F0} ms  Verlust: {2:F0}%</color>","<color={0}>{1:F0} ms  Pérdida: {2:F0}%</color>","<color={0}>{1:F0} ms  損失: {2:F0}%</color>","<color={0}>{1:F0} ms  손실: {2:F0}%</color>","<color={0}>{1:F0} ms  Потери: {2:F0}%</color>","<color={0}>{1:F0} ms  丢包: {2:F0}%</color>","<color={0}>{1:F0} ms  封包遺失: {2:F0}%</color>"}},
+        {"Conexão: Steam P2P\n",new string[]{"Conexão: Steam P2P\n","Steam P2P\n","Steam P2P\n","Steam P2P\n","Steam P2P\n","Steam P2P\n","Steam P2P\n","Steam P2P\n","Steam P2P\n","Steam P2P\n","Steam P2P\n"}},
+        {"Conexão: rede local → ",new string[]{"Conexão: rede local → ","LAN → ","LAN → ","LAN → ","LAN → ","LAN → ","LAN → ","LAN → ","LAN → ","LAN → ","LAN → "}},
+        {"Conexão: rede local (você hospeda, porta ",new string[]{"Conexão: rede local (você hospeda, porta ","LAN (host: ","LAN (hôte : ","LAN (host: ","LAN (Host: ","LAN (anfitrión: ","LAN（ホスト: ","LAN (호스트: ","LAN (хост: ","LAN（主机: ","LAN（主機: "}},
+        {"Conexão: servidor de retransmissão ",new string[]{"Conexão: servidor de retransmissão ","Relay: ","Relais : ","Relay: ","Relay: ","Retransmisión: ","中継: ","릴레이: ","Ретранслятор: ","中继: ","中繼: "}},
+        {"Configurações dos mods",new string[]{"Configurações dos mods","Mod settings","Réglages des mods","Impostazioni mod","Mod-Einstellungen","Ajustes de mods","Mod 設定","모드 설정","Настройки модов","模组设置","模組設定"}},
+        {"Mods sem opções: ",new string[]{"Mods sem opções: ","Mods without settings: ","Mods sans options : ","Mod senza opzioni: ","Mods ohne Optionen: ","Mods sin opciones: ","設定のない Mod: ","설정 없는 모드: ","Моды без настроек: ","无选项模组: ","無選項模組: "}},
+        {"Opções gerais",new string[]{"Opções gerais","General settings","Options générales","Opzioni generali","Allgemeine Optionen","Opciones generales","一般設定","일반 설정","Общие настройки","常规设置","一般設定"}},
+        {"Atalhos de teclado",new string[]{"Atalhos de teclado","Keyboard shortcuts","Raccourcis clavier","Scorciatoie da tastiera","Tastenkürzel","Atajos de teclado","キー設定","단축키","Сочетания клавиш","快捷键","快速鍵"}},
+        {"Opções avançadas",new string[]{"Opções avançadas","Advanced settings","Options avancées","Opzioni avanzate","Erweiterte Optionen","Opciones avanzadas","詳細設定","고급 설정","Расширенные настройки","高级设置","進階設定"}},
+        {"Abrir log",new string[]{"Abrir log","Open log","Ouvrir le journal","Apri registro","Protokoll öffnen","Abrir registro","ログを開く","로그 열기","Открыть журнал","打开日志","開啟日誌"}},
+        {"Fechar",new string[]{"Fechar","Close","Fermer","Chiudi","Schließen","Cerrar","閉じる","닫기","Закрыть","关闭","關閉"}},
+        {"Buscar: ",new string[]{"Buscar: ","Search: ","Rechercher : ","Cerca: ","Suche: ","Buscar: ","検索: ","검색: ","Поиск: ","搜索: ","搜尋: "}},
+        {"Limpar",new string[]{"Limpar","Clear","Effacer","Cancella","Leeren","Limpiar","消去","지우기","Очистить","清除","清除"}},
+        {"Recolher tudo",new string[]{"Recolher tudo","Collapse all","Tout réduire","Comprimi tutto","Alle einklappen","Contraer todo","すべて折りたたむ","모두 접기","Свернуть всё","全部折叠","全部摺疊"}},
+        {"Expandir tudo",new string[]{"Expandir tudo","Expand all","Tout développer","Espandi tutto","Alle ausklappen","Expandir todo","すべて展開","모두 펼치기","Развернуть всё","全部展开","全部展開"}},
+        {"Pressione uma tecla",new string[]{"Pressione uma tecla","Press a key","Appuyez sur une touche","Premi un tasto","Taste drücken","Pulsa una tecla","キーを押してください","키를 누르세요","Нажмите клавишу","请按键","請按鍵"}},
+        {"Cancelar",new string[]{"Cancelar","Cancel","Annuler","Annulla","Abbrechen","Cancelar","キャンセル","취소","Отмена","取消","取消"}},
+        {"Definir…",new string[]{"Definir…","Set…","Définir…","Imposta…","Festlegen…","Asignar…","設定…","설정…","Назначить…","设置…","設定…"}},
+        {"Pressione a combinação de teclas",new string[]{"Pressione a combinação de teclas","Press the shortcut","Appuyez sur le raccourci","Premi la combinazione","Tastenkombination drücken","Pulsa la combinación","キーの組み合わせを入力","키 조합을 누르세요","Нажмите сочетание клавиш","请按组合键","請按組合鍵"}},
+        {"Pressione a tecla que deseja usar.",new string[]{"Pressione a tecla que deseja usar.","Press the key to assign.","Appuyez sur la touche à utiliser.","Premi il tasto da assegnare.","Gewünschte Taste drücken.","Pulsa la tecla que quieras usar.","割り当てるキーを押してください。","지정할 키를 누르세요.","Нажмите нужную клавишу.","请按要分配的键。","請按要指派的按鍵。"}},
+        {"Arraste a janela para movê-la. Ela continua aberta enquanto você joga.",new string[]{"Arraste a janela para movê-la. Ela continua aberta enquanto você joga.","Drag to move the window. It can stay open during play.","Déplacez la fenêtre en la faisant glisser, même en jeu.","Trascina la finestra per spostarla anche durante la partita.","Ziehe das Fenster, um es auch im Spiel zu verschieben.","Arrastra la ventana para moverla durante la partida.","ドラッグで移動。プレイ中も開いたままにできます。","드래그해서 이동하세요. 플레이 중에도 열어 둘 수 있습니다.","Перетащите окно. Его можно оставить открытым во время игры.","拖动窗口可移动位置。游戏中可保持打开。","拖曳視窗可移動位置。遊戲中可保持開啟。"}},
+        {"Clique no nome de um mod para expandi-lo. Clique em uma opção ou grupo para ler a descrição.",new string[]{"Clique no nome de um mod para expandi-lo. Clique em uma opção ou grupo para ler a descrição.","Select a mod to expand it. Select a setting to read its description.","Sélectionnez un mod pour le développer et une option pour lire sa description.","Seleziona una mod per espanderla e un’opzione per la descrizione.","Mod zum Ausklappen wählen. Eine Option zeigt ihre Beschreibung.","Selecciona un mod para expandirlo y una opción para ver su descripción.","Mod を選んで展開し、設定を選んで説明を表示します。","모드를 선택해 펼치고 설정을 선택해 설명을 보세요.","Выберите мод, чтобы раскрыть его, и параметр для просмотра описания.","选择模组以展开，选择选项查看说明。","選取模組以展開，選取選項查看說明。"}},
+        {"Falha ao exibir esta opção. Consulte o log.",new string[]{"Falha ao exibir esta opção. Consulte o log.","Could not display this setting. See the log.","Impossible d’afficher cette option. Consultez le journal.","Impossibile mostrare l’opzione. Consulta il registro.","Anzeige fehlgeschlagen. Siehe Protokoll.","No se pudo mostrar la opción. Consulta el registro.","設定を表示できません。ログを確認してください。","설정을 표시할 수 없습니다. 로그를 확인하세요.","Не удалось отобразить настройку. См. журнал.","无法显示此选项，请查看日志。","無法顯示此選項，請查看日誌。"}},
+        {"Recado: ",new string[]{"Recado: ","Message: ","Message : ","Messaggio: ","Nachricht: ","Mensaje: ","メッセージ: ","메시지: ","Сообщение: ","留言: ","留言: "}},
+        {"Cena atual dos jogadores",new string[]{"Cena atual dos jogadores","Player locations","Scènes des joueurs","Scene dei giocatori","Spielerszenen","Escenas de los jugadores","プレイヤーのシーン","플레이어 장면","Сцены игроков","玩家场景","玩家場景"}},
+        {"Controle das cenas",new string[]{"Controle das cenas","Scene authority","Contrôle des scènes","Controllo scene","Szenensteuerung","Control de escenas","シーン制御","장면 제어권","Управление сценами","场景控制权","場景控制權"}},
+        {"Inimigos derrotados",new string[]{"Inimigos derrotados","Defeated enemies","Ennemis vaincus","Nemici sconfitti","Besiegte Gegner","Enemigos derrotados","倒した敵","처치한 적","Побеждённые враги","已击败敌人","已擊敗敵人"}},
+        {"Dados das ondas de combate",new string[]{"Dados das ondas de combate","Combat wave data","Données des vagues","Dati ondate","Daten der Gegnerwellen","Datos de oleadas","戦闘ウェーブ情報","전투 웨이브 정보","Данные волн боя","战斗波次信息","戰鬥波次資訊"}},
+        {"Sala criada! ID: ",new string[]{"Sala criada! ID: ","Lobby created! ID: ","Salon créé ! ID : ","Stanza creata! ID: ","Lobby erstellt! ID: ","¡Sala creada! ID: ","ロビー作成！ ID: ","로비 생성! ID: ","Лобби создано! ID: ","房间已创建！ID: ","房間已建立！ID: "}},
+        {"Convite de ",new string[]{"Convite de ","Invitation from ","Invitation de ","Invito da ","Einladung von ","Invitación de ","招待: ","초대: ","Приглашение от ","邀请来自 ","邀請來自 "}},
+        {" recebido",new string[]{" recebido"," received"," reçue"," ricevuto"," erhalten"," recibida"," を受信"," 수신"," получено","（已收到）","（已收到）"}},
+        {"Membro da sala: ",new string[]{"Membro da sala: ","Lobby member: ","Membre du salon : ","Membro stanza: ","Lobby-Mitglied: ","Miembro de la sala: ","ロビーメンバー: ","로비 멤버: ","Участник лобби: ","房间成员: ","房間成員: "}},
+        {"Recado enviado!",new string[]{"Recado enviado!","Message sent!","Message envoyé !","Messaggio inviato!","Nachricht gesendet!","¡Mensaje enviado!","送信しました！","메시지를 보냈습니다!","Сообщение отправлено!","留言已发送！","留言已傳送！"}},
+        {"Recados carregados: {0}",new string[]{"Recados carregados: {0}","Messages loaded: {0}","Messages chargés : {0}","Messaggi caricati: {0}","Nachrichten geladen: {0}","Mensajes cargados: {0}","読み込んだメッセージ: {0}","불러온 메시지: {0}","Загружено сообщений: {0}","已加载留言: {0}","已載入留言: {0}"}},
+        {"Falha ao enviar o recado: {0}\n{1}",new string[]{"Falha ao enviar o recado: {0}\n{1}","Message could not be sent: {0}\n{1}","Échec de l’envoi : {0}\n{1}","Invio non riuscito: {0}\n{1}","Senden fehlgeschlagen: {0}\n{1}","Error al enviar: {0}\n{1}","送信失敗: {0}\n{1}","전송 실패: {0}\n{1}","Ошибка отправки: {0}\n{1}","发送失败: {0}\n{1}","傳送失敗: {0}\n{1}"}},
+        {"Falha ao carregar os recados: {0}\n{1}",new string[]{"Falha ao carregar os recados: {0}\n{1}","Could not load messages: {0}\n{1}","Échec du chargement : {0}\n{1}","Caricamento non riuscito: {0}\n{1}","Laden fehlgeschlagen: {0}\n{1}","Error al cargar: {0}\n{1}","読み込み失敗: {0}\n{1}","불러오기 실패: {0}\n{1}","Ошибка загрузки: {0}\n{1}","加载失败: {0}\n{1}","載入失敗: {0}\n{1}"}},
+        {"<color=#FFCC55>Confira se o Radmin está na rede do anfitrião\ne se o firewall dele permite a porta TCP/UDP do jogo.</color>\n",new string[]{"<color=#FFCC55>Confira se o Radmin está na rede do anfitrião\ne se o firewall dele permite a porta TCP/UDP do jogo.</color>\n","<color=#FFCC55>Check the host’s Radmin network and TCP/UDP firewall rules.</color>\n","<color=#FFCC55>Vérifiez le réseau Radmin de l’hôte et son pare-feu TCP/UDP.</color>\n","<color=#FFCC55>Verifica la rete Radmin e il firewall TCP/UDP dell’host.</color>\n","<color=#FFCC55>Radmin-Netzwerk und TCP/UDP-Firewall des Hosts prüfen.</color>\n","<color=#FFCC55>Comprueba la red Radmin y el cortafuegos TCP/UDP del anfitrión.</color>\n","<color=#FFCC55>ホストの Radmin ネットワークと TCP/UDP ファイアウォールを確認してください。</color>\n","<color=#FFCC55>호스트의 Radmin 네트워크와 TCP/UDP 방화벽을 확인하세요.</color>\n","<color=#FFCC55>Проверьте сеть Radmin хоста и правила TCP/UDP его брандмауэра.</color>\n","<color=#FFCC55>请检查房主的 Radmin 网络及 TCP/UDP 防火墙。</color>\n","<color=#FFCC55>請確認房主的 Radmin 網路及 TCP/UDP 防火牆。</color>\n"}},
+    };
+    static readonly string[] langs={"PT","EN","FR","IT","DE","ES","JA","KO","RU","ZH","ZH_TW"};
+    static int languageIndex=1;
+    static MethodInfo currentLanguage;
+    static string L(string s){string[] row;return s!=null && words.TryGetValue(s,out row)?row[languageIndex]:s;}
+    void ReadLanguage(){
+        if(currentLanguage==null)return;
+        string code=Convert.ToString(currentLanguage.Invoke(null,null)).ToUpperInvariant();
+        int index=Array.IndexOf(langs,code);
+        if(index<0){int split=code.IndexOf('_');if(split>0)index=Array.IndexOf(langs,code.Substring(0,split));}
+        languageIndex=index<0?1:index;
+    }
+    static bool HideCreate(Component __instance){
+        __instance.gameObject.SetActive(false);return false;
+    }
+    static void LocalSetting(ref string __result){__result=L(__result);}
+    static IEnumerable<CodeInstruction> LocalLiterals(IEnumerable<CodeInstruction> instructions){
+        foreach(var i in instructions){
+            yield return i;
+            if(i.opcode==OpCodes.Ldstr && words.ContainsKey((string)i.operand))
+                yield return new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(Dupla),"L"));
+        }
+    }
+    void InstallTitle(Harmony h){
+        var lang=AccessTools.TypeByName("TeamCherry.Localization.Language");
+        if(lang!=null)currentLanguage=AccessTools.Method(lang,"CurrentLanguage",Type.EmptyTypes);
+        ReadLanguage();
+        var create=AccessTools.TypeByName("SilksongMultiplayer.CreateLobbyButton");
+        if(create!=null)Hook(h,create,"Update","HideCreate",null);
+        foreach(var name in new[]{"InviteLobbyButton.Update","NetworkStatsUI.Refresh","NetworkStatsUI.AppendTransport","NetworkStatsUI.FormatLine","RuntimeFeedbackUI.CreateUI","RuntimeFeedbackUI.Submit","PlayerNetworkSync.Update","RoomManager.OnJoinRequested","RoomManager.OnLobbyCreated","RoomManager.OnLobbyEntered","RoomManager.OnLobbyChatUpdate"}){
+            var parts=name.Split('.');var t=roomType.Assembly.GetType("SilksongMultiplayer."+parts[0])??roomType.Assembly.GetType(parts[0]);
+            var m=t==null?null:AccessTools.Method(t,parts[1]);if(m!=null)h.Patch(m,transpiler:new HarmonyMethod(typeof(Dupla),"LocalLiterals"));
+        }
+        foreach(var t in AccessTools.GetTypesFromAssembly(roomType.Assembly).Where(x=>x.Name.StartsWith("<SendFeedbackCo>") || x.Name.StartsWith("<LoadCo>"))){
+            var m=AccessTools.DeclaredMethod(t,"MoveNext");if(m!=null)h.Patch(m,transpiler:new HarmonyMethod(typeof(Dupla),"LocalLiterals"));
+        }
+        foreach(var typeName in new[]{"ConfigurationManager.ConfigurationManager","ConfigurationManager.SettingFieldDrawer"}){
+            var t=AccessTools.TypeByName(typeName);if(t==null)continue;
+            foreach(var name in new[]{"OnGUI","SettingsWindow","DrawTips","DrawWindowHeader","DrawSingleSetting","DrawKeyCode","DrawKeyboardShortcut"}){
+                var method=AccessTools.DeclaredMethod(t,name);if(method!=null)h.Patch(method,transpiler:new HarmonyMethod(typeof(Dupla),"LocalLiterals"));
+            }
+        }
+        var settings=AccessTools.TypeByName("ConfigurationManager.SettingEntryBase");
+        if(settings!=null)foreach(var prop in new[]{"Category","Description","DispName"}){
+            var get=AccessTools.PropertyGetter(settings,prop);
+            if(get!=null && get.ReturnType==typeof(string))h.Patch(get,postfix:new HarmonyMethod(typeof(Dupla),"LocalSetting"));
+        }
+    }
+
+    GameObject news;
+    Text newsTitle,newsBody,entryTitle;
+    static Text NewsLine(RectTransform parent,Font font,float bottom,float top,int size,Color color){
+        var go=new GameObject("Text",typeof(RectTransform),typeof(CanvasRenderer),typeof(Text));
+        var r=(RectTransform)go.transform;r.SetParent(parent,false);
+        r.anchorMin=new Vector2(.065f,bottom);r.anchorMax=new Vector2(.955f,top);r.offsetMin=r.offsetMax=Vector2.zero;
+        var t=go.GetComponent<Text>();t.font=font;t.color=color;t.raycastTarget=false;
+        t.alignment=TextAnchor.MiddleLeft;t.resizeTextForBestFit=true;t.resizeTextMinSize=10;t.resizeTextMaxSize=size;t.fontSize=size;
+        return t;
+    }
+    void RefreshTitle(){
+        if(!entryTitle)entryTitle=entry.GetComponentInChildren<Text>(true);
+        if(entryTitle){entryTitle.text=L("Campanhas em dupla");entryTitle.font=modelText.font;}
+        if(!news){
+            var canvas=startRow.GetComponentInParent<Canvas>();if(!canvas)return;
+            news=new GameObject("Multiplayer • Release",typeof(RectTransform),typeof(CanvasRenderer),typeof(Image));
+            var r=(RectTransform)news.transform;r.SetParent(canvas.rootCanvas.transform,false);
+            r.anchorMin=new Vector2(.018f,.824f);r.anchorMax=new Vector2(.255f,.971f);r.offsetMin=r.offsetMax=Vector2.zero;
+            var background=news.GetComponent<Image>();background.color=new Color(.028f,.035f,.065f,.78f);background.raycastTarget=false;
+            var rule=new GameObject("Rule",typeof(RectTransform),typeof(CanvasRenderer),typeof(Image));
+            var rr=(RectTransform)rule.transform;rr.SetParent(r,false);rr.anchorMin=new Vector2(.065f,.67f);rr.anchorMax=new Vector2(.94f,.67f);
+            rr.sizeDelta=new Vector2(0,1);rr.anchoredPosition=Vector2.zero;
+            var line=rule.GetComponent<Image>();line.color=new Color(.76f,.68f,.52f,.75f);line.raycastTarget=false;
+            newsTitle=NewsLine(r,modelText.font,.70f,.98f,25,new Color(.94f,.87f,.73f));
+            newsBody=NewsLine(r,modelText.font,.05f,.64f,19,Color.white);
+        }
+        news.SetActive(startRow.isActiveAndEnabled && startRow.IsInteractable() && !duoPage);
+        newsTitle.font=newsBody.font=modelText.font;
+        newsTitle.text=L("Novidades")+"   ·   Multiplayer "+Info.Metadata.Version.ToString(3);
+        newsBody.text="• "+L("Menu no idioma do jogo")+"\n• "+L("Convites nos cartões de campanha");
+    }
+
 }
