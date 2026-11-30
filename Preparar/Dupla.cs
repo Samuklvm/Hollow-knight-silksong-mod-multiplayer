@@ -1,0 +1,286 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using BepInEx;
+using HarmonyLib;
+using Steamworks;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+[assembly: AssemblyVersion("1.5.0.0")]
+
+// All Steam and Unity operations run on the main thread.
+[BepInDependency("com.XvX")]
+[BepInPlugin("br.xvx.dupla", "Campanha em dupla", "1.5.0")]
+public sealed partial class Dupla : BaseUnityPlugin {
+    static Dupla d;
+    const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
+    Type roomType;
+    FieldInfo roomId;
+    UnityEngine.Object room;
+    CSteamID lobby, self, peer;
+    string pair="", nonce="", partnerNonce="", mode="", campaign="", session="", notice="";
+    int slot=-1;
+    bool active, hydrated, invoking, enteredWorld, exiting;
+    float poll, nextScan, expires, nextPulse, seenPulseAt;
+    string lastPulse="";
+    float interrupted=-1,oldScale;bool paused;
+    void ResumeClock(){if(paused && Time.timeScale==0)Time.timeScale=oldScale;paused=false;interrupted=-1;}
+    Action launch;
+    readonly Dictionary<string,string> sent=new Dictionary<string,string>();
+    readonly Dictionary<string,int> occurrences=new Dictionary<string,int>();
+    readonly List<FieldInfo> flags=new List<FieldInfo>();
+    static readonly BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
+    static string Hash(string s){using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes(s))).Replace("-","").ToLowerInvariant().Substring(0,32);}
+    static string NewId(){return Guid.NewGuid().ToString("N");}
+    static bool Id(string s){Guid g;return Guid.TryParseExact(s,"N",out g);}
+    
+    void Tell(string s){notice=s;expires=Time.realtimeSinceStartup+7;}
+    void OnGUI(){if((launch!=null || active && Time.realtimeSinceStartup<expires) && GUI.Button(new Rect(15,64,140,28),launch!=null?"Cancelar espera":"Sair da campanha")){if(active)ExitPair();else Reset();}
+        if(Time.realtimeSinceStartup<expires || launch!=null)GUI.Box(new Rect(15,15,Mathf.Min(600,Screen.width-30),46),notice);}
+    void Awake(){
+        d=this;roomType=AccessTools.TypeByName("SilksongMultiplayer.RoomManager");if(roomType==null)throw new InvalidOperationException("XvX ausente");
+        roomId=AccessTools.Field(roomType,"currentRoomID");
+        using(var flagsReader=new StreamReader(typeof(Dupla).Assembly.GetManifestResourceStream("DuoFlags.txt")))
+        while(!flagsReader.EndOfStream){
+            string k=flagsReader.ReadLine();
+            var f=typeof(PlayerData).GetField(k,F);if(f==null||f.FieldType!=typeof(bool))throw new InvalidDataException(k);flags.Add(f);
+        }
+        var h=new Harmony("br.xvx.dupla");
+        Hook(h,typeof(UnityEngine.UI.SaveSlotButton),"OnSubmit","SubmitProfile",null);
+        Hook(h,typeof(UIManager),"UIReturnToMainMenu","ReturnFromProfiles",null);
+        Hook(h,typeof(UIManager),"UIGoToMainMenu","ReturnFromProfiles",null);
+        Hook(h,typeof(UIManager),"UIGoToProfileMenu","ProfileMenuOpening",null);
+        Hook(h,typeof(UIManager),"StartNewGame","ChooseNew",null);
+        foreach(var m in typeof(UIManager).GetMethods(F).Where(x=>x.Name=="UIContinueGame")){
+            h.Patch(m,new HarmonyMethod(typeof(Dupla),m.GetParameters().Length==1?"ChooseLoad":"ChoosePreloaded"));
+        }
+        Hook(h,typeof(GameManager),"StartNewGame","GuardNew","NewStarted");
+        Hook(h,typeof(GameManager),"LoadGameFromUI","GuardLoad",null);
+        Hook(h,typeof(GameManager),"LoadGame","GuardRead",null);
+        Hook(h,typeof(GameManager),"SetLoadedGameData","GuardData","Loaded");
+        Hook(h,typeof(GameManager),"ContinueGame","GuardContinue",null);
+        Hook(h,typeof(GameManager),"GetSaveGameData",null,"Stamp");
+        Hook(h,typeof(GameManager),"SaveGameData","GuardWrite",null);
+        Hook(h,typeof(GameManager),"ClearSaveFile","ClearSlot",null);
+        foreach(var method in new[]{"StartVideo","Skip"})Hook(h,typeof(CinematicPlayer),method,null,"Gate");
+        foreach(var t in new[]{typeof(CutsceneHelper),typeof(FastTravelCutscene)})foreach(var m in new[]{"Start","Skip"})Hook(h,t,m,null,"Gate");
+        Hook(h,typeof(InventoryWideMap),"UpdatePositions",null,"RememberWideMap");
+        InstallArchive(h);
+        DuoRelay.Install(h);
+        Logger.LogInfo("Campanha em dupla disponível.");
+    }
+    static void Hook(Harmony h,Type t,string name,string before,string after){
+        var methods=t.GetMethods(F).Where(m=>m.DeclaringType==t && m.Name==name).ToList();if(methods.Count==0)throw new MissingMethodException(t.Name,name);
+        foreach(var m in methods)h.Patch(m,before==null?null:new HarmonyMethod(typeof(Dupla),before),after==null?null:new HarmonyMethod(typeof(Dupla),after));
+    }
+    string LockPath(int index){return Path.Combine(Application.persistentDataPath,"XvX-Duplas","slot-"+index+".txt");}
+    string Binding(int index){var p=LockPath(index);return File.Exists(p)?File.ReadAllText(p).Trim():"";}
+    void Bind(string value){
+        var path=LockPath(slot);Directory.CreateDirectory(Path.GetDirectoryName(path));
+        if(File.Exists(path)){if(Binding(slot)!=value)throw new IOException("Slot vinculado a outra campanha.");return;}
+        string tmp=path+"."+NewId();try{File.WriteAllText(tmp,value);File.Move(tmp,path);}finally{if(File.Exists(tmp))File.Delete(tmp);}
+    }
+    static IDictionary SceneMap(SceneData sd){
+        if(sd==null)return null;object col=sd.PersistentBools;
+        return (IDictionary)AccessTools.Field(col.GetType(),"scenes").GetValue(col);
+    }
+    static string Embedded(SceneData sd){
+        var map=SceneMap(sd);if(map==null||!map.Contains(Marker))return "";
+        var rows=(IDictionary)map[Marker];return rows.Count==1?(string)rows.Keys.Cast<object>().First():"invalid";
+    }
+    static void WriteRow(SceneData sd,string scene,string key){
+        object col=sd.PersistentBools;var set=col.GetType().GetMethod("SetValue");var t=set.GetParameters()[0].ParameterType;var row=Activator.CreateInstance(t);
+        t.GetField("ID").SetValue(row,key);t.GetField("SceneName").SetValue(row,scene);t.GetField("Value").SetValue(row,true);set.Invoke(col,new[]{row});
+    }
+    static string Tag(){return d.pair+"."+d.campaign;}
+    bool Identity(){
+        if(!room)room=UnityEngine.Object.FindFirstObjectByType(roomType);
+        var l=room?(CSteamID)roomId.GetValue(room):default(CSteamID);
+        if(l!=lobby){sent.Clear();lobby=l;}
+        if(!l.IsValid()||!SteamUser.BLoggedOn()||SteamMatchmaking.GetNumLobbyMembers(l)!=2)return false;
+        self=SteamUser.GetSteamID();var a=SteamMatchmaking.GetLobbyMemberByIndex(l,0);var b=SteamMatchmaking.GetLobbyMemberByIndex(l,1);
+        if(a==b || (a!=self&&b!=self))return false;
+        peer=a==self?b:a;return peer.IsValid();
+    }
+    bool IdentitySafe(){try{return Identity();}catch(InvalidOperationException){return false;}}
+    string Pair(){return self.m_SteamID<peer.m_SteamID?self+"-"+peer:peer+"-"+self;}
+    string Read(string k){return SteamMatchmaking.GetLobbyMemberData(lobby,peer,Prefix+k)??"";}
+    void Send(string key,string value){
+        string old;if(sent.TryGetValue(key,out old)&&old==value)return;
+        SteamMatchmaking.SetLobbyMemberData(lobby,Prefix+key,value);sent[key]=value;
+    }
+    bool Partner(){return IdentitySafe() && Pair()==pair && Read("hello")==mode+"|"+partnerNonce && Read("ack")==nonce;}
+    bool Allowed(int index){
+        string binding=Binding(index);
+        if(binding=="")return !active || slot==index && Partner();
+        return active && slot==index && binding==Tag() && Partner();
+    }
+    static bool ChooseNew(object __instance,MethodBase __originalMethod,bool __0,bool __1){
+        return d.Choose(GameManager.instance.profileID,true,__instance,__originalMethod,new object[]{__0,__1});
+    }
+    static bool ChoosePreloaded(int __0,SaveGameData __1,object __instance,MethodBase __originalMethod){return d.Choose(__0,false,__instance,__originalMethod,new object[]{__0,__1});}
+    static bool ChooseLoad(int __0,object __instance,MethodBase __originalMethod){
+        return d.Choose(__0,false,__instance,__originalMethod,new object[]{__0});
+    }
+    bool Choose(int index,bool fresh,object target,MethodBase call,object[] args){
+        if(invoking)return true;
+        if(fresh && !wantedNew && IdentitySafe()){Tell("Use Campanhas em dupla → Nova campanha no menu inicial.");return false;}
+        if(!fresh && focusedSlot>=0 && focusedSlot!=index){Tell("Selecione o slot "+focusedSlot+" da campanha escolhida.");return false;}
+        string binding=Binding(index);
+        if(!fresh && args.Length>1 && args[1] is SaveGameData){
+            string embedded=Embedded(((SaveGameData)args[1]).sceneData);
+            if(embedded!=""){if(binding!="" && binding!=embedded){Tell("O vínculo do slot diverge do save.");return false;}binding=embedded;}
+        }
+        bool two=IdentitySafe();
+        if(!two){if(binding!=""||wantedNew||focusedSlot>=0){Tell("Entre em uma sala com a dupla original antes de abrir este slot.");return false;}return true;}
+        if(!fresh && binding==""){Tell("Este save é solo. Para jogar em dupla, comecem em slots vazios.");return false;}
+        if(fresh && binding!=""){Tell("Esse slot já pertence a uma campanha. Use um slot vazio.");return false;}
+        if(!fresh && (!binding.StartsWith(Pair()+".",StringComparison.Ordinal)|| !Id(binding.Substring(binding.LastIndexOf('.')+1)))){Tell("Este save pertence a outra dupla.");return false;}
+        if(launch!=null){Tell("Aguardando a escolha do outro jogador…");return false;}
+        Reset();slot=index;pair=Pair();campaign=fresh?"":binding.Substring(binding.LastIndexOf('.')+1);
+        mode=fresh?"new-"+args[0]+"-"+args[1]:"load-"+campaign;nonce=NewId();
+        launch=delegate{if(fresh && GameManager.instance.profileID!=index)throw new InvalidOperationException("O slot selecionado mudou.");focusedSlot=-1;wantedNew=false;invoking=true;try{call.Invoke(target,args);}finally{invoking=false;}};
+        Send("hello",mode+"|"+nonce);Send("ack","");Tell("Aguardando a dupla escolher a mesma campanha e modo…");expires=Time.realtimeSinceStartup+60;
+        return false;
+    }
+    void Reset(){
+        if(lobby.IsValid()){try{Send("hello","");Send("ack","");}catch(InvalidOperationException){}}
+        ResumeClock();launch=null;active=hydrated=enteredWorld=exiting=false;slot=-1;campaign=pair=session=nonce=partnerNonce=mode="";occurrences.Clear();
+    }
+    void Update(){
+        if(duoPage && pager && launch==null){
+            if(Input.GetKeyDown(KeyCode.PageUp)||Input.GetKeyDown(KeyCode.JoystickButton4))ChangePage(-1);
+            if(Input.GetKeyDown(KeyCode.PageDown)||Input.GetKeyDown(KeyCode.JoystickButton5))ChangePage(1);
+        }
+        float now=Time.realtimeSinceStartup;if(now<poll)return;poll=now+.2f;
+        TickMenu(now);
+        if(launch==null && !active)return;
+        try {
+            if(launch!=null){
+                if(now>=expires || !IdentitySafe() || Pair()!=pair){Reset();Tell("A dupla não confirmou. Confira a sala e selecione o slot novamente.");return;}
+                var hello=Read("hello").Split('|');
+                if(hello.Length!=2||hello[0]!=mode||!Id(hello[1]))return;
+                partnerNonce=hello[1];Send("ack",partnerNonce);if(Read("ack")!=nonce)return;
+                session=Hash(self.m_SteamID<peer.m_SteamID?nonce+partnerNonce:partnerNonce+nonce);
+                if(campaign=="")campaign=session;if(!mode.StartsWith("new-"))Bind(Tag());RememberPartner();active=true;lastPulse="";seenPulseAt=now;nextPulse=0;
+                Action start=launch;launch=null;start();Tell("Dupla confirmada. Boa jornada!");return;
+            }
+            if(!GameManager.instance)return;
+            if(!GameManager.instance.IsMenuScene())enteredWorld=true;
+            else if(enteredWorld){Reset();return;}
+            if(exiting)return;
+            bool partner=Partner();
+            if(!partner && lobby.IsValid() && SteamUser.BLoggedOn() && SteamMatchmaking.GetNumLobbyMembers(lobby)>=2 && (SteamMatchmaking.GetNumLobbyMembers(lobby)!=2 || Pair()!=pair)){ExitPair();return;}
+            if(!partner && lobby.IsValid() && SteamUser.BLoggedOn() && Pair()==pair){
+                // Reannounce the current handshake if the original peer rejoins the lobby.
+                if(now>=nextPulse){sent.Remove("hello");sent.Remove("ack");Send("hello",mode+"|"+nonce);Send("ack",partnerNonce);}
+            }
+            if(lobby.IsValid() && SteamUser.BLoggedOn() && now>=nextPulse){Send("pulse",session+"|"+NewId());nextPulse=now+2;}
+            var pulse=partner?Read("pulse"):"";if(pulse.StartsWith(session+"|") && pulse!=lastPulse){lastPulse=pulse;seenPulseAt=now;}
+            if(!partner || now-seenPulseAt>8){
+                if(interrupted<0){interrupted=now;oldScale=Time.timeScale;Time.timeScale=0;paused=true;}
+                if(now-interrupted>=25){ExitPair();return;}
+                Tell("Reconectando à dupla… A campanha está pausada.");return;
+            }
+            if(interrupted>=0){ResumeClock();Tell("Dupla reconectada.");}
+            if(hydrated && enteredWorld && now>=nextScan){nextScan=now+.6f;SyncWorld();}
+        }catch(Exception e){Logger.LogError(e);if(active)ExitPair();else {Reset();Tell("Não foi possível preparar o save da dupla.");}}
+    }
+    void ExitPair(){
+        if(exiting)return;ResumeClock();exiting=true;Tell("A sessão da dupla terminou. Voltando ao menu.");
+        if(GameManager.instance){GameManager.instance.ReturnToMainMenuNoSave();}if(!enteredWorld)Reset();
+    }
+    static bool GuardNew(GameManager __instance){bool ok=d.Allowed(__instance.profileID) && (d.active || !d.IdentitySafe());if(!ok)d.Tell("Confirme o novo jogo com a dupla no menu.");return ok;}
+    static void NewStarted(GameManager __instance){if(d.active && d.slot==__instance.profileID && d.Partner()){d.Bind(Tag());d.hydrated=true;}}
+    static bool GuardLoad(int __0){return d.Allowed(__0);}
+    static bool GuardRead(int __0,Action<bool> __1){if(d.Allowed(__0))return true;if(__1!=null)__1(false);return false;}
+    static bool GuardContinue(GameManager __instance){return d.Allowed(__instance.profileID);}
+    static bool GuardData(object __0,int __1){
+        if(!d.Allowed(__1))return false;var data=__0 as SaveGameData;if(data==null)return true;
+        string tag=Embedded(data.sceneData);if(tag=="" || d.active && d.slot==__1 && tag==Tag() && d.Partner())return true;
+        int previous=d.slot;d.slot=__1;try{if(d.Binding(__1)=="")d.Bind(tag);}finally{d.slot=previous;}d.Tell("Este save requer a dupla original.");return false;
+    }
+    static void Loaded(object __0,int __1){if(__0 is SaveGameData && d.active && d.slot==__1 && d.Allowed(__1))d.hydrated=true;}
+    static void Stamp(int __0,SaveGameData __result){if(d.active && d.hydrated && __0==d.slot && __result!=null)WriteRow(__result.sceneData,Marker,Tag());}
+    static bool GuardWrite(int __0,Action<bool> __3){if(d.Allowed(__0) && (!d.active||!d.exiting && !d.paused))return true;if(__3!=null)__3(false);return false;}
+    static void ClearSlot(int __0,ref Action<bool> __1){var p=d.LockPath(__0);var cb=__1;__1=delegate(bool ok){if(ok){if(File.Exists(p))File.Delete(p);d.displayedBindings.Remove(__0);d.RetireLegacySlot(__0);}if(cb!=null)cb(ok);};}
+
+    static bool Door(string key){return key.Length<=120 && new[]{"door","gate","hatch","trapdoor","shortcut"}.Any(x=>key.IndexOf(x,StringComparison.OrdinalIgnoreCase)>=0) && new[]{"close","lock","reset"}.All(x=>key.ToLowerInvariant().Replace("unlocked","").IndexOf(x,StringComparison.OrdinalIgnoreCase)<0);}
+    static string Encode(string s){return Convert.ToBase64String(Encoding.UTF8.GetBytes(s));}
+    int liveScene=-1;float refreshObjects;PersistentBoolItem[] liveDoors=new PersistentBoolItem[0];
+    void SyncWorld(){
+        var pd=PlayerData.instance;if(pd==null)return;
+        string bits=Read("flags");byte[] mask=new byte[(flags.Count+7)/8];byte[] remote=null;
+        if(bits.StartsWith(session+"|")){try{remote=Convert.FromBase64String(bits.Substring(33));}catch(FormatException){}}
+        for(int i=0;i<flags.Count;i++){
+            var f=flags[i];bool val=(bool)f.GetValue(pd);
+            if(!val && remote!=null && remote.Length==mask.Length && (remote[i/8]&(1<<(i%8)))!=0){pd.SetBool(f.Name,true);val=true;}
+            if(val)mask[i/8]|=(byte)(1<<(i%8));
+        }
+        Send("flags",session+"|"+Convert.ToBase64String(mask));
+        var scene=SceneManager.GetActiveScene().name;var map=SceneMap(SceneData.instance);if(map==null)return;
+        string key="door"+Hash(scene).Substring(0,12);
+        if(liveScene!=SceneManager.GetActiveScene().handle || Time.realtimeSinceStartup>=refreshObjects){
+            liveScene=SceneManager.GetActiveScene().handle;refreshObjects=Time.realtimeSinceStartup+5;
+            liveDoors=UnityEngine.Object.FindObjectsByType<PersistentBoolItem>(FindObjectsSortMode.None).Where(o=>o.gameObject.scene.handle==liveScene && !o.GetIsSemiPersistent() && !String.IsNullOrEmpty(o.GetId()) && Door(o.GetId())).ToArray();
+        }
+        foreach(var obj in liveDoors){
+            if(!obj || !obj.isActiveAndEnabled || !obj.GetCurrentValue())continue;
+            var known=map[scene] as IDictionary;var item=known==null?null:known[obj.GetId()];
+            if(item==null || !(bool)item.GetType().GetField("Value").GetValue(item))WriteRow(SceneData.instance,scene,obj.GetId());
+        }
+        string incoming=Read(key);var table=map[scene] as IDictionary;
+        if(incoming.StartsWith(session+"|")){
+            foreach(var encoded in incoming.Substring(33).Split(',')){if(encoded.Length==0||encoded.Length>640)continue;
+                string id;try{id=Encoding.UTF8.GetString(Convert.FromBase64String(encoded));}catch(FormatException){continue;}
+                if(!Door(id))continue;object item=table==null?null:table[id];
+                if(item==null || !(bool)item.GetType().GetField("Value").GetValue(item)){
+                    WriteRow(SceneData.instance,scene,id);
+                    foreach(var obj in liveDoors)if(obj && obj.GetId()==id && !obj.GetCurrentValue()){
+                        // Reuse the normal persistent-object loader to apply its FSM and callbacks.
+                        var start=AccessTools.Method(typeof(PersistentBoolItem).BaseType,"Start");
+                        if(start!=null)start.Invoke(obj,null);
+                    }
+                }
+            }
+        }
+        table=map[scene] as IDictionary;var ids=new List<string>();
+        if(table!=null)foreach(DictionaryEntry e in table){string id=e.Key as string;object item=e.Value;
+            if(id!=null && Door(id) && !(bool)item.GetType().GetField("IsSemiPersistent").GetValue(item) && (bool)item.GetType().GetField("Value").GetValue(item))ids.Add(Encode(id));}
+        ids.Sort(StringComparer.Ordinal);var packed=String.Join(",",ids.ToArray());if(packed.Length<7600)Send(key,session+"|"+packed);
+    }
+    static void Gate(Component __instance,MethodBase __originalMethod,ref IEnumerator __result){
+        if(!d.active||__result==null)return;
+        string path="";for(Transform t=__instance.transform;t!=null;t=t.parent)path="/"+t.name+(t.parent?"["+t.GetSiblingIndex()+"]":"")+path;
+        string key=Hash(__instance.gameObject.scene.name+path+__originalMethod.DeclaringType.FullName+"."+__originalMethod.Name);
+        int n;d.occurrences.TryGetValue(key,out n);d.occurrences[key]=++n;
+        __result=d.WaitForBoth(__result,__instance,key,n,d.session);
+    }
+    IEnumerator WaitForBoth(IEnumerator original,Component owner,string key,int count,string current){
+        string channel="v"+key.Substring(0,16),ticket=current+"."+count;
+        bool host=self.m_SteamID<peer.m_SteamID;uint start=0;float last=-10;
+        try{
+            while(active && !exiting && session==current && owner){
+                if(!Partner() || paused){yield return null;continue;}
+                Send(channel,ticket+"|"+start);
+                var a=Read(channel).Split('|');uint other;
+                if(a.Length==2 && a[0]==ticket && UInt32.TryParse(a[1],out other)){
+                    uint now=SteamUtils.GetServerRealTime();
+                    if(host && start==0)start=now+3;
+                    if(!host && other!=0)start=other;
+                    Send(channel,ticket+"|"+start);
+                    if(start!=0 && other==start && now>=start)break;
+                }
+                if(Time.realtimeSinceStartup-last>4){Tell("Aguardando a dupla chegar à mesma sequência…");last=Time.realtimeSinceStartup;}
+                yield return null;
+            }
+            while(active && !exiting && current==session && owner && original.MoveNext())yield return original.Current;
+        }finally{var disposable=original as IDisposable;if(disposable!=null)disposable.Dispose();}
+    }
+}
