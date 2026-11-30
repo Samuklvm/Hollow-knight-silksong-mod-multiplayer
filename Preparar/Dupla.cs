@@ -12,11 +12,11 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-[assembly: AssemblyVersion("1.6.2.0")]
+[assembly: AssemblyVersion("1.6.3.0")]
 
 // All Steam and Unity operations run on the main thread.
 [BepInDependency("com.XvX")]
-[BepInPlugin("br.xvx.dupla", "Campanha em dupla", "1.6.2")]
+[BepInPlugin("br.xvx.dupla", "Campanha em dupla", "1.6.3")]
 public sealed partial class Dupla : BaseUnityPlugin {
     static Dupla d;
     const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
@@ -56,7 +56,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     }
     static void AvatarReady(Component __instance,CSteamID __0){
         if(!d || __0==SteamUser.GetSteamID())return;
-        d.RestoreName();d.partnerAvatar=__instance;d.avatarOwner=__0;
+        d.Diag("INFO","avatar.criado","Avatar remoto inicializado.");d.RestoreName();d.partnerAvatar=__instance;d.avatarOwner=__0;
         d.avatarName=null;d.nextNameLookup=0;
         var name=__instance.transform.Find("nameCanva/nameText");
         d.originalName=name?name.GetComponent<UnityEngine.UI.Text>():null;
@@ -94,9 +94,75 @@ public sealed partial class Dupla : BaseUnityPlugin {
             if(active)ExitPair();else Reset();
         }
     }
-    void OnApplicationQuit(){quitting=true;ResumeClock();}
+    StreamWriter diagWriter;
+    string diagPath, diagScene="";
+    readonly Dictionary<string,float> diagSeen=new Dictionary<string,float>();
+    float diagWindow;
+    int diagCount,diagRepeated,diagExcess;
+    static readonly System.Text.RegularExpressions.Regex SteamNumber=new System.Text.RegularExpressions.Regex(@"\b7[0-9]{16}\b");
+    static string SafeDiag(string value,int limit){
+        if(String.IsNullOrEmpty(value))return "";
+        value=value.Substring(0,Math.Min(limit,value.Length)).Replace("\r","").Replace("\n"," | ").Replace("\t"," ");
+        return SteamNumber.Replace(value,"[SteamID]");
+    }
+    void OpenDiagnostics(){
+        try{
+            var root=Path.Combine(Paths.BepInExRootPath,"diagnostico");Directory.CreateDirectory(root);
+            diagPath=Path.Combine(root,"multiplayer.log");
+            if(File.Exists(diagPath)){
+                string previous=Path.Combine(root,"multiplayer-anterior.log");
+                if(File.Exists(previous))File.Replace(diagPath,previous,null);else File.Move(diagPath,previous);
+            }
+            diagWriter=new StreamWriter(diagPath,false,new UTF8Encoding(false)){AutoFlush=true};
+            diagWindow=Time.realtimeSinceStartup;
+            Application.logMessageReceived+=UnityDiagnostic;
+            SceneManager.activeSceneChanged+=DiagSceneChange;
+            diagScene=SceneManager.GetActiveScene().name;
+            Diag("INFO","sessao.inicio","mod="+Info.Metadata.Version+" jogo="+Application.version+" unity="+Application.unityVersion);
+        }catch(Exception e){StopDiagnostics();Logger.LogWarning("Diagnóstico indisponível: "+e.Message);}
+    }
+    void StopDiagnostics(){
+        Application.logMessageReceived-=UnityDiagnostic;
+        SceneManager.activeSceneChanged-=DiagSceneChange;
+        var writer=diagWriter;diagWriter=null;if(writer!=null)try{writer.Dispose();}catch(IOException){}
+    }
+    void DiagSceneChange(Scene before,Scene after){
+        diagScene=after.name;Diag("INFO","cena.mudou","anterior="+before.name);
+    }
+    void Diag(string level,string code,string detail){
+        if(diagWriter==null)return;
+        try{
+            if(diagWriter.BaseStream.Length>1024*1024){
+                diagWriter.Dispose();diagWriter=null;
+                var backup=Path.ChangeExtension(diagPath,"parte-anterior.log");
+                if(File.Exists(backup))File.Replace(diagPath,backup,null);else File.Move(diagPath,backup);
+                diagWriter=new StreamWriter(diagPath,false,new UTF8Encoding(false)){AutoFlush=true};
+            }
+            diagWriter.WriteLine("{0:yyyy-MM-ddTHH:mm:ss.fffZ} [{1}] {2} cena={3} campanha={4} pausa_rede={5} | {6}",
+                DateTime.UtcNow,level,code,SafeDiag(diagScene,80),active,paused,SafeDiag(detail,1800));
+        }catch(Exception){StopDiagnostics();}
+    }
+    void UnityDiagnostic(string message,string stack,LogType type){
+        if(diagWriter==null || String.IsNullOrEmpty(message))return;
+        bool relay=message.IndexOf("[Relay]",StringComparison.OrdinalIgnoreCase)>=0;
+        if(!relay && type!=LogType.Error && type!=LogType.Exception && type!=LogType.Assert)return;
+        float now=Time.realtimeSinceStartup;
+        if(now-diagWindow>=15)FlushDiagnosticCounts(now);
+        string key=SafeDiag(message,220);float seen;
+        if(diagSeen.TryGetValue(key,out seen) && now-seen<15){diagRepeated++;return;}
+        if(diagCount>=30){diagExcess++;return;}
+        diagCount++;diagSeen[key]=now;
+        string code=relay?"rede.relay":"unity."+type.ToString().ToLowerInvariant();
+        string note=relay && message.Contains("重置连接")?"Sem mensagens do parceiro; XvX tentou reiniciar a conexão. ":"";
+        Diag(relay?"AVISO":"ERRO",code,note+SafeDiag(message,500)+" "+SafeDiag(stack,1000));
+    }
+    void FlushDiagnosticCounts(float now){
+        if(diagRepeated+diagExcess>0)Diag("INFO","log.resumo","repetidos="+diagRepeated+" excedentes="+diagExcess);
+        diagSeen.Clear();diagWindow=now;diagCount=diagRepeated=diagExcess=0;
+    }
+    void OnApplicationQuit(){quitting=true;FlushDiagnosticCounts(Time.realtimeSinceStartup);Diag("INFO","jogo.encerrando","Unity solicitou encerramento.");ResumeClock();StopDiagnostics();}
     void Awake(){
-        d=this;roomType=AccessTools.TypeByName("SilksongMultiplayer.RoomManager");if(roomType==null)throw new InvalidOperationException("XvX ausente");
+        d=this;OpenDiagnostics();roomType=AccessTools.TypeByName("SilksongMultiplayer.RoomManager");if(roomType==null)throw new InvalidOperationException("XvX ausente");
         roomId=AccessTools.Field(roomType,"currentRoomID");
         using(var flagsReader=new StreamReader(typeof(Dupla).Assembly.GetManifestResourceStream("DuoFlags.txt")))
         while(!flagsReader.EndOfStream){
@@ -215,6 +281,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
             if(Input.GetKeyDown(KeyCode.PageDown)||Input.GetKeyDown(KeyCode.JoystickButton5))ChangePage(1);
         }
         float now=Time.realtimeSinceStartup;if(now<poll)return;poll=now+.2f;
+        if(diagWriter!=null && now-diagWindow>=15)FlushDiagnosticCounts(now);
         ReadLanguage();
         TickMenu(now);
         if(launch==null && !active)return;
@@ -226,6 +293,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
                 partnerNonce=hello[1];Send("ack",partnerNonce);if(Read("ack")!=nonce)return;
                 session=Hash(self.m_SteamID<peer.m_SteamID?nonce+partnerNonce:partnerNonce+nonce);
                 if(campaign=="")campaign=session;if(!mode.StartsWith("new-"))Bind(Tag());RememberPartner();active=true;lastPulse="";seenPulseAt=now;nextPulse=0;
+                Diag("INFO","dupla.confirmada","Iniciando a campanha.");
                 Action start=launch;launch=null;start();Tell("Dupla confirmada. Boa jornada!");return;
             }
             // XvX normally pumps Steam in FixedUpdate, which stops at timeScale zero.
@@ -243,13 +311,13 @@ public sealed partial class Dupla : BaseUnityPlugin {
             if(lobby.IsValid() && SteamUser.BLoggedOn() && now>=nextPulse){Send("pulse",session+"|"+NewId());nextPulse=now+2;}
             var pulse=partner?Read("pulse"):"";if(pulse.StartsWith(session+"|") && pulse!=lastPulse){lastPulse=pulse;seenPulseAt=now;}
             if(!partner || now-seenPulseAt>15){
-                if(interrupted<0){interrupted=now;oldScale=Time.timeScale;Time.timeScale=0;paused=true;Logger.LogWarning("Reconexão iniciada. Confirmação da dupla: "+partner+"; segundos desde o último sinal: "+(now-seenPulseAt).ToString("F1"));}
-                if(now-interrupted>=45){ExitPair();return;}
+                if(interrupted<0){interrupted=now;oldScale=Time.timeScale;Time.timeScale=0;paused=true;Diag("AVISO","rede.pausa","identidade_confirmada="+partner+" segundos_sem_sinal="+(now-seenPulseAt).ToString("F1"));Logger.LogWarning("Reconexão iniciada. Confirmação da dupla: "+partner+"; segundos desde o último sinal: "+(now-seenPulseAt).ToString("F1"));}
+                if(now-interrupted>=45){Diag("AVISO","rede.tempo_esgotado","45 segundos aguardando reconexão.");ExitPair();return;}
                 Tell("Reconectando à dupla… A campanha está pausada.");return;
             }
-            if(interrupted>=0){ResumeClock();Tell("Dupla reconectada.");}
+            if(interrupted>=0){Diag("INFO","rede.restabelecida","segundos_em_pausa="+(now-interrupted).ToString("F1"));ResumeClock();Tell("Dupla reconectada.");}
             if(hydrated && enteredWorld && now>=nextScan){nextScan=now+.6f;SyncWorld();}
-        }catch(Exception e){Logger.LogError(e);if(active)ExitPair();else {Reset();Tell("Não foi possível preparar o save da dupla.");}}
+        }catch(Exception e){Diag("ERRO","campanha.excecao",e.ToString());Logger.LogError(e);if(active)ExitPair();else {Reset();Tell("Não foi possível preparar o save da dupla.");}}
     }
     void ExitPair(){
         if(exiting)return;ResumeClock();exiting=true;Tell("A sessão da dupla terminou. Voltando ao menu.");
