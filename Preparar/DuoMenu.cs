@@ -217,6 +217,11 @@ public sealed partial class Dupla {
         {"Diagnóstico do bot gravado",new string[]{"Diagnóstico do bot gravado","Bot diagnostics logged","Diagnostic du bot enregistré","Diagnostica del bot registrata","Bot-Diagnose protokolliert","Diagnóstico del bot registrado","Bot診断を記録しました","봇 진단 기록됨","Диагностика бота записана","已记录机器人诊断","已記錄機器人診斷"}},
         {"F8 abre quatro saves de teste. O bot confirma a campanha e envia sua posição no mapa.",new string[]{"F8 abre quatro saves de teste. O bot confirma a campanha e envia sua posição no mapa.","F8 opens four test slots. The bot confirms the campaign and sends its map position.","F8 ouvre quatre emplacements de test. Le bot confirme la campagne et envoie sa position.","F8 apre quattro slot di prova. Il bot conferma e invia la posizione sulla mappa.","F8 öffnet vier Testplätze. Der Bot bestätigt die Kampagne und sendet seine Kartenposition.","F8 abre cuatro ranuras de prueba. El bot confirma y envía su posición en el mapa.","F8でテスト用スロットを開きます。Botが参加を承認して位置を送信します。","F8로 테스트 슬롯을 열면 봇이 참여를 확인하고 지도 위치를 보냅니다.","F8 открывает четыре тестовые ячейки. Бот подтверждает участие и передаёт позицию.","F8 打开四个测试栏位。机器人确认加入并发送地图位置。","F8 開啟四個測試欄位。機器人確認加入並傳送地圖位置。"}},
         {"F9 interrompe ou restaura a conexão do bot. F10 registra o tráfego no log.",new string[]{"F9 interrompe ou restaura a conexão do bot. F10 registra o tráfego no log.","F9 disconnects or reconnects the bot. F10 logs traffic counters.","F9 coupe ou rétablit la connexion. F10 enregistre les compteurs de trafic.","F9 disconnette o riconnette il bot. F10 registra il traffico.","F9 trennt oder verbindet den Bot. F10 protokolliert den Datenverkehr.","F9 desconecta o reconecta al bot. F10 registra el tráfico.","F9で通信の切断・再開、F10で通信記録を保存します。","F9로 연결을 끊거나 복구합니다. F10으로 통신량을 기록합니다.","F9 отключает и подключает бота. F10 записывает счётчики трафика.","F9 可断开或恢复连接。F10 记录流量。","F9 可中斷或恢復連線。F10 記錄流量。"}},
+        {"Desconectar bot",new string[]{"Desconectar bot","Disconnect bot","Déconnecter le bot","Disconnetti bot","Bot trennen","Desconectar bot","Botを切断","봇 연결 끊기","Отключить бота","断开机器人","中斷機器人連線"}},
+        {"Reconectar bot",new string[]{"Reconectar bot","Reconnect bot","Reconnecter le bot","Riconnetti bot","Bot verbinden","Reconectar bot","Botを再接続","봇 다시 연결","Подключить бота","重新连接机器人","重新連接機器人"}},
+        {"Registrar diagnóstico",new string[]{"Registrar diagnóstico","Log diagnostics","Enregistrer le diagnostic","Registra diagnostica","Diagnose protokollieren","Registrar diagnóstico","診断を記録","진단 기록","Записать диагностику","记录诊断","記錄診斷"}},
+        {"Bot desconectado",new string[]{"Bot desconectado","Bot disconnected","Bot déconnecté","Bot disconnesso","Bot getrennt","Bot desconectado","Bot切断","봇 연결 끊김","Бот отключён","机器人已断开","機器人已中斷"}},
+        {"Abra um save de teste pelo botão abaixo. Durante a partida, use o mouse para simular uma queda, reconectar o bot ou registrar o tráfego.",new string[]{"Abra um save de teste pelo botão abaixo. Durante a partida, use o mouse para simular uma queda, reconectar o bot ou registrar o tráfego.","Open a test slot with the button below. During play, use the mouse to disconnect the bot, reconnect it or log traffic.","Le bouton ci-dessous ouvre les sauvegardes de test. En jeu, utilisez la souris pour déconnecter le bot, le reconnecter ou enregistrer le trafic.","Apri uno slot di prova col pulsante qui sotto. In gioco usa il mouse per scollegare il bot, ricollegarlo o registrare il traffico.","Öffne über die Schaltfläche unten einen Testplatz. Im Spiel kannst du den Bot per Maus trennen, verbinden oder den Verkehr protokollieren.","Abre una ranura de prueba con el botón de abajo. Durante la partida, usa el ratón para desconectar al bot, reconectarlo o registrar el tráfico.","下のボタンからテストスロットを開けます。プレイ中はマウスでBotの切断、再接続、通信の記録ができます。","아래 버튼으로 테스트 슬롯을 여세요. 플레이 중 마우스로 봇 연결을 끊거나 복구하고 통신량을 기록할 수 있습니다.","Кнопка ниже открывает тестовые ячейки. Во время игры мышью можно отключить бота, подключить его или записать данные об обмене.","点击下方按钮打开测试存档。游戏中可用鼠标断开或恢复机器人连接，也可记录流量。","點擊下方按鈕開啟測試存檔。遊戲中可用滑鼠中斷或恢復機器人連線，也可記錄流量。"}},
         {"Novidades",new string[]{"Novidades","What's new","Nouveautés","Novità","Neuerungen","Novedades","更新内容","업데이트 소식","Что нового","更新内容","更新內容"}},
         {"Menu no idioma do jogo",new string[]{"Menu no idioma do jogo","Menus follow the game language","Menus dans la langue du jeu","Menu nella lingua del gioco","Menüs in der Spielsprache","Menús en el idioma del juego","ゲームの言語に合わせたメニュー","게임 언어에 맞춘 메뉴","Меню на языке игры","菜单跟随游戏语言","選單跟隨遊戲語言"}},
         {"Convites nos cartões de campanha",new string[]{"Convites nos cartões de campanha","Invite from a campaign slot","Invitation depuis une sauvegarde","Inviti dagli slot campagna","Einladen über Kampagnenplätze","Invitaciones desde las ranuras","セーブ枠から招待","캠페인 슬롯에서 초대","Приглашение из ячейки сохранения","从战役存档邀请","從戰役存檔邀請"}},
@@ -405,7 +410,7 @@ public sealed partial class Dupla {
     }
 
     GameObject news;
-    Text newsTitle,newsBody,entryTitle;
+    Text newsTitle,newsBody,entryTitle,testActionText;
     static Text NewsLine(RectTransform parent,Font font,float bottom,float top,int size,Color color){
         var go=new GameObject("Text",typeof(RectTransform),typeof(CanvasRenderer),typeof(Text));
         var r=(RectTransform)go.transform;r.SetParent(parent,false);
@@ -428,11 +433,21 @@ public sealed partial class Dupla {
             rr.sizeDelta=new Vector2(0,1);rr.anchoredPosition=Vector2.zero;
             var line=rule.GetComponent<Image>();line.color=new Color(.76f,.68f,.52f,.75f);line.raycastTarget=false;
             newsTitle=NewsLine(r,modelText.font,.78f,.98f,25,new Color(.94f,.87f,.73f));
-            newsBody=NewsLine(r,modelText.font,.06f,.74f,21,Color.white);
+            newsBody=NewsLine(r,modelText.font,.26f,.74f,21,Color.white);
+            var action=new GameObject("Local bot test",typeof(RectTransform),typeof(CanvasRenderer),typeof(Image),typeof(Button));
+            var rect=(RectTransform)action.transform;rect.SetParent(r,false);
+            rect.anchorMin=new Vector2(.065f,.04f);rect.anchorMax=new Vector2(.94f,.24f);
+            rect.offsetMin=rect.offsetMax=Vector2.zero;
+            var surface=action.GetComponent<Image>();surface.color=new Color(.28f,.26f,.24f,.96f);
+            var button=action.GetComponent<Button>();button.targetGraphic=surface;
+            button.onClick.AddListener(OpenTest);
+            testActionText=NewsLine(rect,modelText.font,.04f,.96f,21,Color.white);
+            testActionText.alignment=TextAnchor.MiddleCenter;
         }
         news.SetActive(startRow.isActiveAndEnabled && startRow.IsInteractable() && !duoPage);
         newsTitle.font=newsBody.font=modelText.font;
         newsTitle.text=L("Novidades")+"   ·   Multiplayer "+Info.Metadata.Version.ToString(3);
-        newsBody.text=L("F8 abre quatro saves de teste. O bot confirma a campanha e envia sua posição no mapa.")+"\n\n"+L("F9 interrompe ou restaura a conexão do bot. F10 registra o tráfego no log.");
+        testActionText.font=modelText.font;testActionText.text=L("Teste local com bot");
+        newsBody.text=L("Abra um save de teste pelo botão abaixo. Durante a partida, use o mouse para simular uma queda, reconectar o bot ou registrar o tráfego.");
     }
 }
