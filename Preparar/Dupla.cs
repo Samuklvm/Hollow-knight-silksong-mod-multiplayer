@@ -12,11 +12,11 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyVersion("1.7.1.0")]
 
 // All Steam and Unity operations run on the main thread.
 [BepInDependency("com.XvX")]
-[BepInPlugin("br.xvx.dupla", "Campanha em dupla", "1.7.0")]
+[BepInPlugin("br.xvx.dupla", "Campanha em dupla", "1.7.1")]
 public sealed partial class Dupla : BaseUnityPlugin {
     static Dupla d;
     const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
@@ -40,7 +40,9 @@ public sealed partial class Dupla : BaseUnityPlugin {
     static string NewId(){return Guid.NewGuid().ToString("N");}
     static bool Id(string s){Guid g;return Guid.TryParseExact(s,"N",out g);}
     
-    void Tell(string s){notice=s;expires=Time.realtimeSinceStartup+7;}
+    const float RecoverSeconds=45f;
+    float noticeSince,exitArmedUntil;string pulseAtInterrupt="";
+    void Tell(string s){if(s!=notice || Time.realtimeSinceStartup>=expires)noticeSince=Time.realtimeSinceStartup;notice=s;expires=Time.realtimeSinceStartup+7;}
     Component partnerAvatar;
     CSteamID avatarOwner;
     string avatarName;
@@ -62,7 +64,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         d.originalName=name?name.GetComponent<UnityEngine.UI.Text>():null;
     }
     void DrawPartnerName(){
-        if(!active || exiting || paused || !partnerAvatar || avatarOwner!=peer ||
+        if(!active || exiting || paused || waitingWorld || !partnerAvatar || avatarOwner!=peer ||
             !partnerAvatar.gameObject.activeInHierarchy || avatarScene==null ||
             (string)avatarScene.GetValue(partnerAvatar)!=SceneManager.GetActiveScene().name){RestoreName();return;}
         var camera=Camera.main;if(!camera){RestoreName();return;}
@@ -80,6 +82,11 @@ public sealed partial class Dupla : BaseUnityPlugin {
         var box=new Rect(Mathf.Clamp(point.x*Screen.width-width/2,0,Screen.width-width),
             Mathf.Clamp((1-point.y)*Screen.height-height,0,Screen.height-height),width,height);
         GUI.Box(box,GUIContent.none);GUI.Label(box,avatarName,nameStyle);
+    }
+    void RequestGameplayExit(){
+        float now=Time.realtimeSinceStartup;
+        if(exitArmedUntil>now){exitArmedUntil=0;ExitPair();return;}
+        exitArmedUntil=now+4;
     }
     void OnGUI(){
         if(quitting)return;
@@ -153,14 +160,18 @@ public sealed partial class Dupla : BaseUnityPlugin {
     }
     void DrawCampaignUI(){
         if(modelText && modelText.font)campaignFont=modelText.font;
-        if(!HasModal() && Time.realtimeSinceStartup>=expires)return;
+        float clock=Time.realtimeSinceStartup;
+        if(!HasModal() && !paused && clock>=expires)return;
         var old=GUI.color;var oldFont=GUI.skin.font;
         if(campaignFont)GUI.skin.font=campaignFont;
         try{
-            bool modal=HasModal();float w=Mathf.Min(Screen.width*.86f,modal?680f:570f);
-            float x=(Screen.width-w)/2;
+            bool modal=HasModal() && !paused;
+            Rect safe=Screen.safeArea;
+            float w=Mathf.Min(safe.width*.86f,modal?680f:570f);
+            float x=safe.x+(safe.width-w)/2, bottom=Screen.height-safe.y;
             string msg=notice=="Selecione o slot {0} da campanha escolhida."?String.Format(L(notice),focusedSlot):L(notice);
-            var style=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,wordWrap=true,richText=false,font=campaignFont?campaignFont:oldFont,fontSize=Mathf.Clamp(Screen.height/48,14,24)};
+            if(noticeStyle==null)noticeStyle=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,wordWrap=true,richText=false};
+            var style=noticeStyle;style.font=campaignFont?campaignFont:oldFont;style.fontSize=Mathf.Clamp(Screen.height/48,14,24);
             if(modal){
                 GUI.color=new Color(.025f,.03f,.055f,.96f);GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),Texture2D.whiteTexture);
                 GUI.color=old;
@@ -180,13 +191,18 @@ public sealed partial class Dupla : BaseUnityPlugin {
                 if(offer!=""){
                     if(GUI.Button(new Rect(x+w*.12f,y+144,w*.36f,40),L("Confirmar")))ReplyOffer(true);
                     else if(GUI.Button(new Rect(x+w*.52f,y+144,w*.36f,40),L("Cancelar")))ReplyOffer(false);
-                }else if(GUI.Button(new Rect(x+w*.29f,y+144,w*.42f,40),L("Cancelar espera"))){if(active)ExitPair();else Reset();}
+                }else if(GUI.Button(new Rect(x+w*.29f,y+144,w*.42f,40),L(active && exitArmedUntil>clock?"Confirmar":"Cancelar espera"))){if(active)RequestGameplayExit();else Reset();}
             }else{
+                if(paused){
+                    int remaining=Mathf.Max(0,Mathf.CeilToInt(RecoverSeconds-(clock-interrupted)));
+                    msg=L("Reconectando à dupla… A campanha está pausada.")+"  ·  "+remaining+" s";
+                }
+                float fade=paused?1:Mathf.Clamp01(Mathf.Min((clock-noticeSince)*6,(expires-clock)*3));
                 float h=Mathf.Max(36,style.CalcHeight(new GUIContent(msg),w-22)+12);
-                float y=Screen.height-h-(paused?82:36);
-                GUI.color=new Color(.035f,.045f,.065f,.87f);GUI.DrawTexture(new Rect(x,y,w,h),Texture2D.whiteTexture);GUI.color=old;
-                GUI.Label(new Rect(x+10,y,w-20,h),msg,style);
-                if(paused && GUI.Button(new Rect(x+w*.25f,y+h+4,w*.5f,32),L("Sair da campanha")))ExitPair();
+                float y=bottom-h-(paused?82:36)+(1-fade)*6;
+                GUI.color=new Color(.035f,.045f,.065f,.87f*fade);GUI.DrawTexture(new Rect(x,y,w,h),Texture2D.whiteTexture);GUI.color=old;
+                GUI.color=new Color(old.r,old.g,old.b,old.a*fade);GUI.Label(new Rect(x+10,y,w-20,h),msg,style);GUI.color=old;
+                if(paused && GUI.Button(new Rect(x+w*.25f,y+h+4,w*.5f,32),L(exitArmedUntil>clock?"Confirmar":"Sair da campanha")))RequestGameplayExit();
             }
         }finally{GUI.skin.font=oldFont;GUI.color=old;}
     }
@@ -369,12 +385,14 @@ public sealed partial class Dupla : BaseUnityPlugin {
         return false;
     }
     void Reset(){
+        exitArmedUntil=0;
         if(acceptedOffer!="" && lobby.IsValid() && !active){var old=acceptedOffer.Split('|');if(old.Length==4)Send("decline17",old[3]);}
         if(lobby.IsValid()){try{Send("offer17","");Send("accept17","");Send("hello","");Send("ack","");}catch(InvalidOperationException){}}
         MenuInput(false);acceptedOffer=offer="";waitingWorld=false;ResumeClock();ReleaseWorld();launch=null;active=hydrated=enteredWorld=exiting=false;slot=-1;campaign=pair=session=nonce=partnerNonce=mode="";occurrences.Clear();
     }
     void Update(){
         if(quitting)return;
+        if(active && !exiting && (paused || holdingWorld) && (Input.GetKeyDown(KeyCode.Escape)||Input.GetKeyDown(KeyCode.JoystickButton1)))RequestGameplayExit();
         MenuInput(HasModal() && SceneManager.GetActiveScene().name=="Menu_Title");
         if(offer!="" && (Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.JoystickButton0)))ReplyOffer(true);
         else if(offer!="" && (Input.GetKeyDown(KeyCode.Escape)||Input.GetKeyDown(KeyCode.JoystickButton1)))ReplyOffer(false);
@@ -404,7 +422,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
                 Action start=launch;launch=null;waitingWorld=true;worldDeadline=now+120;MenuInput(false);start();Tell("Dupla confirmada. Boa jornada!");return;
             }
             // XvX normally pumps Steam in FixedUpdate, which stops at timeScale zero.
-            if((paused || holdingWorld) && Time.timeScale==0 && SteamUser.BLoggedOn())SteamAPI.RunCallbacks();
+            if(Time.timeScale==0 && SteamUser.BLoggedOn())SteamAPI.RunCallbacks();
             if(!GameManager.instance)return;
             if(!GameManager.instance.IsMenuScene())enteredWorld=true;
             else if(enteredWorld){Reset();return;}
@@ -417,25 +435,30 @@ public sealed partial class Dupla : BaseUnityPlugin {
             }
             if(lobby.IsValid() && SteamUser.BLoggedOn() && now>=nextPulse){Send("pulse",session+"|"+NewId());nextPulse=now+2;}
             var pulse=partner?Read("pulse"):"";if(pulse.StartsWith(session+"|") && pulse!=lastPulse){lastPulse=pulse;seenPulseAt=now;}
-            if(waitingWorld && partner){
+            if(partner && Read("left171")==session){Diag("INFO","dupla.saiu","Parceiro encerrou a sessão.");ExitPair();return;}
+            if(waitingWorld && now>=worldDeadline){Diag("AVISO","carga.tempo_esgotado","Prazo dos dois mundos encerrado.");ExitPair();return;}
+            bool freshSignal=now-seenPulseAt<=(waitingWorld?65:15) && (!paused || lastPulse!=pulseAtInterrupt);
+            if(waitingWorld && partner && freshSignal && !paused){
                 if(enteredWorld && hydrated && !GameManager.instance.IsInSceneTransition){
                     if(!holdingWorld && !paused && Time.timeScale>0){worldScale=Time.timeScale;Time.timeScale=0;holdingWorld=true;}
                     Send("world17",session);
                     if(Read("world17")==session){if(Host())Send("offer17","");ReleaseWorld();waitingWorld=false;Diag("INFO","dupla.carregada","Ambos os mundos prontos.");}
                 }
-                if(waitingWorld && now>=worldDeadline){ExitPair();return;}
+
             }
-            if(!partner || now-seenPulseAt>(waitingWorld?65:15)){
-                if(interrupted<0){ReleaseWorld();interrupted=now;oldScale=Time.timeScale;Time.timeScale=0;paused=true;Diag("AVISO","rede.pausa","identidade_confirmada="+partner+" segundos_sem_sinal="+(now-seenPulseAt).ToString("F1"));Logger.LogWarning("Reconexão iniciada. Confirmação da dupla: "+partner+"; segundos desde o último sinal: "+(now-seenPulseAt).ToString("F1"));}
-                if(now-interrupted>=45){Diag("AVISO","rede.tempo_esgotado","45 segundos aguardando reconexão.");ExitPair();return;}
+            if(!partner || !freshSignal){
+                if(interrupted<0){pulseAtInterrupt=lastPulse;ReleaseWorld();interrupted=now;oldScale=Time.timeScale;Time.timeScale=0;paused=true;Diag("AVISO","rede.pausa","identidade_confirmada="+partner+" segundos_sem_sinal="+(now-seenPulseAt).ToString("F1"));Logger.LogWarning("Reconexão iniciada. Confirmação da dupla: "+partner+"; segundos desde o último sinal: "+(now-seenPulseAt).ToString("F1"));}
+                if(now-interrupted>=RecoverSeconds){Diag("AVISO","rede.tempo_esgotado","45 segundos aguardando reconexão.");ExitPair();return;}
                 Tell("Reconectando à dupla… A campanha está pausada.");return;
             }
-            if(interrupted>=0){Diag("INFO","rede.restabelecida","segundos_em_pausa="+(now-interrupted).ToString("F1"));ResumeClock();Tell("Dupla reconectada.");}
-            if(hydrated && enteredWorld && now>=nextScan){nextScan=now+.6f;SyncWorld();}
+            if(interrupted>=0){exitArmedUntil=0;Diag("INFO","rede.restabelecida","segundos_em_pausa="+(now-interrupted).ToString("F1"));ResumeClock();Tell("Dupla reconectada.");}
+            if(!waitingWorld && hydrated && enteredWorld && GameManager.instance.IsGameplayScene() && !GameManager.instance.IsInSceneTransition && now>=nextScan){nextScan=now+.6f;SyncWorld();}
         }catch(Exception e){Diag("ERRO","campanha.excecao",e.ToString());Logger.LogError(e);if(active)ExitPair();else {Reset();Tell("Não foi possível preparar o save da dupla.");}}
     }
     void ExitPair(){
-        if(exiting)return;waitingWorld=false;MenuInput(false);ResumeClock();ReleaseWorld();exiting=true;Tell("A sessão da dupla terminou. Voltando ao menu.");
+        if(exiting)return;
+        if(active && lobby.IsValid())try{if(SteamUser.BLoggedOn())Send("left171",session);}catch(InvalidOperationException){}
+        exitArmedUntil=0;waitingWorld=false;MenuInput(false);ResumeClock();ReleaseWorld();exiting=true;Tell("A sessão da dupla terminou. Voltando ao menu.");
         if(GameManager.instance){GameManager.instance.ReturnToMainMenuNoSave();}if(!enteredWorld)Reset();
     }
     static bool GuardNew(GameManager __instance){bool ok=d.Allowed(__instance.profileID) && (d.active || !d.IdentitySafe());if(!ok)d.Tell("Confirme o novo jogo com a dupla no menu.");return ok;}
@@ -516,10 +539,13 @@ public sealed partial class Dupla : BaseUnityPlugin {
     }
     IEnumerator WaitForBoth(IEnumerator original,Component owner,string key,int count,string current){
         string channel="v"+key.Substring(0,16),ticket=current+"."+count;
-        bool host=Host();uint start=0;float last=-10;
+        bool host=Host();uint start=0;float last=-10,nextCheck=0;const string gateNotice="Aguardando a dupla chegar à mesma sequência…";
         try{
             while(active && !exiting && session==current && owner){
-                if(!Partner() || paused){yield return null;continue;}
+                float clock=Time.realtimeSinceStartup;
+                if(paused || waitingWorld || clock<nextCheck){yield return null;continue;}
+                nextCheck=clock+.2f;
+                if(!Partner()){yield return null;continue;}
                 Send(channel,ticket+"|"+start);
                 var a=Read(channel).Split('|');uint other;
                 if(a.Length==2 && a[0]==ticket && UInt32.TryParse(a[1],out other)){
@@ -532,6 +558,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
                 if(Time.realtimeSinceStartup-last>4){Tell("Aguardando a dupla chegar à mesma sequência…");last=Time.realtimeSinceStartup;}
                 yield return null;
             }
+            if(notice==gateNotice)expires=0;
             while(active && !exiting && current==session && owner){
                 if(paused || waitingWorld){yield return null;continue;}
                 if(!original.MoveNext())break;

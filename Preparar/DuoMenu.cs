@@ -317,6 +317,7 @@ public sealed partial class Dupla {
         {"Desafio de chefes",new string[]{"Desafio de chefes","Boss rush","Défi des boss","Sfida dei boss","Boss-Ansturm","Desafío de jefes","ボスラッシュ","보스 러시","Испытание боссами","首领挑战","頭目挑戰"}},
         {"Espaço de campanha indisponível",new string[]{"Espaço de campanha indisponível","Campaign slot unavailable","Emplacement indisponible","Slot campagna non disponibile","Kampagnenplatz nicht verfügbar","Ranura no disponible","セーブ枠が利用できません","캠페인 슬롯 사용 불가","Ячейка кампании недоступна","战役存档位不可用","戰役存檔欄位無法使用"}},
         {"O anfitrião escolhe a campanha",new string[]{"O anfitrião escolhe a campanha","The host chooses the campaign","L’hôte choisit la campagne","L’host sceglie la campagna","Der Host wählt die Kampagne","El anfitrión elige la campaña","ホストがキャンペーンを選択します","호스트가 캠페인을 선택합니다","Кампанию выбирает хозяин лобби","房主选择战役","房主選擇戰役"}},
+        {"Reconexão durante a partida",new string[]{"Reconexão durante a partida","Reconnecting during play","Reconnexion en jeu","Riconnessione in partita","Wiederverbindung im Spiel","Reconexión durante la partida","プレイ中の再接続","플레이 중 재연결","Переподключение в игре","游戏中重新连接","遊戲中重新連線"}},
     };
     static readonly string[] langs={"PT","EN","FR","IT","DE","ES","JA","KO","RU","ZH","ZH_TW"};
     static int languageIndex=1;
@@ -395,7 +396,7 @@ public sealed partial class Dupla {
         news.SetActive(startRow.isActiveAndEnabled && startRow.IsInteractable() && !duoPage);
         newsTitle.font=newsBody.font=modelText.font;
         newsTitle.text=L("Novidades")+"   ·   Multiplayer "+Info.Metadata.Version.ToString(3);
-        newsBody.text="• "+L("O anfitrião escolhe a campanha")+"\n• "+L("Convite de campanha")+" · "+L("Confirmar");
+        newsBody.text="• "+L("Reconexão durante a partida")+"\n• "+L("Carregando a dupla");
     }
 
 }
