@@ -30,6 +30,7 @@ public sealed partial class Dupla {
     }
     readonly Dictionary<string,string> names=new Dictionary<string,string>();
     void RememberPartner(){
+        if(bot!=null)return;
         foreach(var member in others)try{
             var p=Path.Combine(Path.GetDirectoryName(LockPath(slot)),"steam-"+member.m_SteamID+".name");
             string name=SteamFriends.GetFriendPersonaName(member);
@@ -37,6 +38,7 @@ public sealed partial class Dupla {
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     string PeerName(string number){
+        if(bot!=null && number=="2")return "Bot";
         string result;if(names.TryGetValue(number,out result))return result;
         var path=Path.Combine(Path.GetDirectoryName(LockPath(0)),"steam-"+number+".name");
         try{if(File.Exists(path)){result=File.ReadAllText(path);names[number]=result;return result;}}catch(IOException){}catch(UnauthorizedAccessException){}
@@ -82,6 +84,7 @@ public sealed partial class Dupla {
         try{LoadCards(false);UIManager.instance.UIGoToProfileMenu();}finally{openingDuoSlots=false;}
     }
     void LeavePage(){
+        testPage=false;if(bot!=null && !active && launch==null)CloseTest();
         bool restore=duoPage;duoPage=false;
         if(pager){pager.SetActive(false);Destroy(pager);pager=null;}
         if(restore && GameManager.instance && UIManager.instance)LoadCards(false);
@@ -112,7 +115,7 @@ public sealed partial class Dupla {
         var halves=tag.Split('.');if(halves.Length!=2 || !Id(halves[1]))return L("Vínculo indisponível");
         var ids=halves[0].Split('-');if(ids.Length<2 || ids.Length>GroupLimit)return L("Vínculo indisponível");
         string me=self.ToString();
-        try{if(SteamUser.BLoggedOn())me=SteamUser.GetSteamID().ToString();}catch(InvalidOperationException){}
+        try{if(bot==null && SteamUser.BLoggedOn())me=SteamUser.GetSteamID().ToString();}catch(InvalidOperationException){}
         return String.Join(" · ",ids.Where(id=>id!=me).Select(PeerName).ToArray());
     }
     Text CardCaption(SaveSlotButton card){
@@ -135,7 +138,7 @@ public sealed partial class Dupla {
             profileTitle=ui.saveProfileTitle.GetComponentInChildren<Text>(true);
             if(profileTitle)originalTitle=profileTitle.text;
         }
-        if(profileTitle && profileTitle.text!=L("Campanhas em dupla"))profileTitle.text=L("Campanhas em dupla");
+        if(profileTitle)profileTitle.text=L(testPage?"Teste local com bot":"Campanhas em dupla");
         ShowPager(ui);bool together=IdentitySafe();string pairHere=together?Pair():"";
         if(pager && !groupInvite){
             var invite=PagerLabel(pager.transform,"Convidar",0,1);
@@ -206,6 +209,14 @@ public sealed partial class Dupla {
         {"Arquivo da campanha ausente",new string[]{"Arquivo da campanha ausente","Campaign file missing","Fichier de campagne manquant","File della campagna mancante","Kampagnendatei fehlt","Falta el archivo de campaña","キャンペーンファイルがありません","캠페인 파일 없음","Файл кампании отсутствует","缺少战役文件","缺少戰役檔案"}},
         {"Cartões vazios exibem uma única ação. O nome do grupo fica abaixo do inventário.",new string[]{"Cartões vazios exibem uma única ação. O nome do grupo fica abaixo do inventário.","Empty slots show one action. Group names appear below the inventory.","Les cases vides affichent une action. Les noms du groupe figurent sous l’inventaire.","Gli slot vuoti mostrano una sola azione. I nomi sono sotto l’inventario.","Leere Plätze zeigen eine Aktion. Gruppennamen stehen unter dem Inventar.","Las ranuras vacías muestran una acción. Los nombres quedan bajo el inventario.","空きスロットには操作を1つ表示。仲間の名前は持ち物の下に表示されます。","빈 슬롯에는 동작 하나만 표시됩니다. 동료 이름은 소지품 아래에 표시됩니다.","В пустой ячейке одно действие. Имена участников видны под инвентарём.","空栏位只显示一个操作。队友名字位于物品栏下方。","空欄位只顯示一個操作。隊友名字位於物品欄下方。"}},
         {"Se faltar o arquivo de uma campanha vinculada, o cartão avisa e bloqueia a criação nesse espaço.",new string[]{"Se faltar o arquivo de uma campanha vinculada, o cartão avisa e bloqueia a criação nesse espaço.","If a linked campaign file is missing, its slot explains why you cannot start a new game there.","Si le fichier d’une campagne liée manque, sa case le signale et empêche toute nouvelle partie à cet emplacement.","Se manca il file di una campagna collegata, lo slot lo segnala e impedisce di iniziarvi una nuova partita.","Fehlt eine verknüpfte Kampagnendatei, zeigt der Platz einen Hinweis und sperrt dort neue Spiele.","Si falta el archivo de una campaña vinculada, la ranura avisa y bloquea la creación en ese espacio.","リンク済みのキャンペーンファイルがない場合は警告を表示し、そのスロットでの新規作成を防ぎます。","연결된 캠페인 파일이 없으면 슬롯에 안내가 표시되고 그 자리에 새 게임을 만들 수 없습니다.","Если файл привязанной кампании отсутствует, ячейка сообщает об этом и блокирует создание новой игры на её месте.","已关联的战役文件缺失时，栏位会提示并阻止在该位置创建新游戏。","已關聯的戰役檔案遺失時，欄位會提示並阻止在該位置建立新遊戲。"}},
+        {"Teste local com bot",new string[]{"Teste local com bot","Local bot test","Test local avec bot","Test locale con bot","Lokaler Bot-Test","Prueba local con bot","ローカルBotテスト","로컬 봇 테스트","Локальный тест с ботом","本地机器人测试","本機機器人測試"}},
+        {"Saia da sala antes do teste",new string[]{"Saia da sala antes do teste","Leave the lobby before testing","Quittez le salon avant le test","Esci dalla sala prima del test","Verlasse zuerst die Lobby","Sal de la sala antes de la prueba","ロビーから退出してください","먼저 로비에서 나가세요","Перед тестом выйдите из лобби","请先离开大厅","請先離開大廳"}},
+        {"Teste local indisponível",new string[]{"Teste local indisponível","Local test unavailable","Test local indisponible","Test locale non disponibile","Lokaler Test nicht verfügbar","Prueba local no disponible","テストを開始できません","로컬 테스트 사용 불가","Локальный тест недоступен","本地测试不可用","本機測試無法使用"}},
+        {"Bot desconectado (F9)",new string[]{"Bot desconectado (F9)","Bot disconnected (F9)","Bot déconnecté (F9)","Bot disconnesso (F9)","Bot getrennt (F9)","Bot desconectado (F9)","Bot切断 (F9)","봇 연결 끊김 (F9)","Бот отключён (F9)","机器人已断开 (F9)","機器人已中斷 (F9)"}},
+        {"Bot reconectado",new string[]{"Bot reconectado","Bot reconnected","Bot reconnecté","Bot riconnesso","Bot wieder verbunden","Bot reconectado","Bot再接続","봇 재연결됨","Бот снова подключён","机器人已重连","機器人已重新連線"}},
+        {"Diagnóstico do bot gravado",new string[]{"Diagnóstico do bot gravado","Bot diagnostics logged","Diagnostic du bot enregistré","Diagnostica del bot registrata","Bot-Diagnose protokolliert","Diagnóstico del bot registrado","Bot診断を記録しました","봇 진단 기록됨","Диагностика бота записана","已记录机器人诊断","已記錄機器人診斷"}},
+        {"F8 abre quatro saves de teste. O bot confirma a campanha e envia sua posição no mapa.",new string[]{"F8 abre quatro saves de teste. O bot confirma a campanha e envia sua posição no mapa.","F8 opens four test slots. The bot confirms the campaign and sends its map position.","F8 ouvre quatre emplacements de test. Le bot confirme la campagne et envoie sa position.","F8 apre quattro slot di prova. Il bot conferma e invia la posizione sulla mappa.","F8 öffnet vier Testplätze. Der Bot bestätigt die Kampagne und sendet seine Kartenposition.","F8 abre cuatro ranuras de prueba. El bot confirma y envía su posición en el mapa.","F8でテスト用スロットを開きます。Botが参加を承認して位置を送信します。","F8로 테스트 슬롯을 열면 봇이 참여를 확인하고 지도 위치를 보냅니다.","F8 открывает четыре тестовые ячейки. Бот подтверждает участие и передаёт позицию.","F8 打开四个测试栏位。机器人确认加入并发送地图位置。","F8 開啟四個測試欄位。機器人確認加入並傳送地圖位置。"}},
+        {"F9 interrompe ou restaura a conexão do bot. F10 registra o tráfego no log.",new string[]{"F9 interrompe ou restaura a conexão do bot. F10 registra o tráfego no log.","F9 disconnects or reconnects the bot. F10 logs traffic counters.","F9 coupe ou rétablit la connexion. F10 enregistre les compteurs de trafic.","F9 disconnette o riconnette il bot. F10 registra il traffico.","F9 trennt oder verbindet den Bot. F10 protokolliert den Datenverkehr.","F9 desconecta o reconecta al bot. F10 registra el tráfico.","F9で通信の切断・再開、F10で通信記録を保存します。","F9로 연결을 끊거나 복구합니다. F10으로 통신량을 기록합니다.","F9 отключает и подключает бота. F10 записывает счётчики трафика.","F9 可断开或恢复连接。F10 记录流量。","F9 可中斷或恢復連線。F10 記錄流量。"}},
         {"Novidades",new string[]{"Novidades","What's new","Nouveautés","Novità","Neuerungen","Novedades","更新内容","업데이트 소식","Что нового","更新内容","更新內容"}},
         {"Menu no idioma do jogo",new string[]{"Menu no idioma do jogo","Menus follow the game language","Menus dans la langue du jeu","Menu nella lingua del gioco","Menüs in der Spielsprache","Menús en el idioma del juego","ゲームの言語に合わせたメニュー","게임 언어에 맞춘 메뉴","Меню на языке игры","菜单跟随游戏语言","選單跟隨遊戲語言"}},
         {"Convites nos cartões de campanha",new string[]{"Convites nos cartões de campanha","Invite from a campaign slot","Invitation depuis une sauvegarde","Inviti dagli slot campagna","Einladen über Kampagnenplätze","Invitaciones desde las ranuras","セーブ枠から招待","캠페인 슬롯에서 초대","Приглашение из ячейки сохранения","从战役存档邀请","從戰役存檔邀請"}},
@@ -422,7 +433,6 @@ public sealed partial class Dupla {
         news.SetActive(startRow.isActiveAndEnabled && startRow.IsInteractable() && !duoPage);
         newsTitle.font=newsBody.font=modelText.font;
         newsTitle.text=L("Novidades")+"   ·   Multiplayer "+Info.Metadata.Version.ToString(3);
-        newsBody.text=L("Cartões vazios exibem uma única ação. O nome do grupo fica abaixo do inventário.")+"\n\n"+L("Se faltar o arquivo de uma campanha vinculada, o cartão avisa e bloqueia a criação nesse espaço.");
+        newsBody.text=L("F8 abre quatro saves de teste. O bot confirma a campanha e envia sua posição no mapa.")+"\n\n"+L("F9 interrompe ou restaura a conexão do bot. F10 registra o tráfego no log.");
     }
-
 }

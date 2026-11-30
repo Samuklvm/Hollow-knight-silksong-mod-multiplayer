@@ -10,7 +10,7 @@ using UnityEngine.UI;
 // Original campaigns from 1.2 keep their original indexes.
 public sealed partial class Dupla {
     const int FirstDuoSlot=10001, Capacity=32;
-    static bool Virtual(int index){return index>=FirstDuoSlot && index<FirstDuoSlot+Capacity+4;}
+    static bool Virtual(int index){return TestIndex(index) || index>=FirstDuoSlot && index<FirstDuoSlot+Capacity+4;}
     static string archiveRoot;
     static readonly object archiveLock=new object();
     readonly List<int> catalogue=new List<int>();
@@ -20,7 +20,7 @@ public sealed partial class Dupla {
     Button prevPage,nextPage;
     float navigationAfter;
     int PageCount {get{return (catalogue.Count+3)/4;}}
-    static string FileFor(int index){return Path.Combine(archiveRoot,"campanha-"+(index-FirstDuoSlot+1)+".dat");}
+    static string FileFor(int index){if(TestIndex(index))return Path.Combine(archiveRoot,"TesteLocal","teste-"+(index-TestStart+1)+".dat");return Path.Combine(archiveRoot,"campanha-"+(index-FirstDuoSlot+1)+".dat");}
     void InstallArchive(Harmony h){
         archiveRoot=Path.Combine(Application.persistentDataPath,"XvX-Duplas","Campanhas");
         h.Patch(AccessTools.Method(typeof(Platform),"IsSaveSlotIndexValid"),null,new HarmonyMethod(typeof(Dupla),"ValidArchive"));
@@ -51,7 +51,7 @@ public sealed partial class Dupla {
         bool ok=false;
         try{lock(archiveLock){
             if(__1==null || __1.Length==0)throw new InvalidDataException("Dados de campanha vazios.");
-            Directory.CreateDirectory(archiveRoot);string file=FileFor(__0),tmp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+            string file=FileFor(__0);Directory.CreateDirectory(Path.GetDirectoryName(file));string tmp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
                     stream.Write(__1,0,__1.Length);stream.Flush(true);}
                 if(File.Exists(file))File.Replace(tmp,file,file+".bak");else File.Move(tmp,file);
