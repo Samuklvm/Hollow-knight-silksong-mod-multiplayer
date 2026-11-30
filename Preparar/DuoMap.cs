@@ -101,6 +101,7 @@ public sealed partial class Dupla {
 
     void HideMapPins(){detailPin.Hide();widePin.Hide();}
     void LateUpdate(){
+        if(quitting)return;
         float now=Time.realtimeSinceStartup;
         if(!active || !enteredWorld || paused || exiting){
             if(mapSession!=null){HideMapPins();mapSession=null;previousReport=null;freshReport=false;}
@@ -151,6 +152,7 @@ public sealed partial class Dupla {
         }
     }
     void OnDestroy(){
+        ResumeClock();RestoreName();
         HideMapPins();
         if(detailPin.obj)Destroy(detailPin.obj);if(widePin.obj)Destroy(widePin.obj);
         if(pinSprite)Destroy(pinSprite);if(pinTexture)Destroy(pinTexture);
