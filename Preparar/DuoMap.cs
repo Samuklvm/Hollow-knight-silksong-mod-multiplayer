@@ -103,7 +103,7 @@ public sealed partial class Dupla {
     void LateUpdate(){
         if(quitting)return;
         float now=Time.realtimeSinceStartup;
-        if(!active || !enteredWorld || paused || exiting){
+        if(!active || !enteredWorld || waitingWorld || paused || exiting){
             if(mapSession!=null){HideMapPins();mapSession=null;previousReport=null;freshReport=false;}
             return;
         }
