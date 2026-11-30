@@ -119,7 +119,7 @@ public sealed partial class Dupla {
             r.SetParent(ui.saveProfileScreen.transform,false);r.anchorMin=new Vector2(.30f,.122f);r.anchorMax=new Vector2(.70f,.163f);r.offsetMin=r.offsetMax=Vector2.zero;
             prevPage=PageAction(r,"Anterior",0,.32f,-1);pageText=PagerLabel(r,"Página",.32f,.68f);pageText.raycastTarget=false;
             nextPage=PageAction(r,"Próxima",.68f,1,1);UpdatePager();
-        }
+        }else UpdatePager();
     }
-    void UpdatePager(){if(!pager)return;pageText.text="Página "+(page+1)+" / "+PageCount;prevPage.interactable=page>0;nextPage.interactable=page+1<PageCount;}
+    void UpdatePager(){if(!pager)return;prevPage.GetComponent<Text>().text=L("Anterior");nextPage.GetComponent<Text>().text=L("Próxima");pageText.text=L("Página")+" "+(page+1)+" / "+PageCount;prevPage.interactable=page>0;nextPage.interactable=page+1<PageCount;}
 }
