@@ -152,7 +152,7 @@ public sealed partial class Dupla {
         }
     }
     void OnDestroy(){
-        StopDiagnostics();ResumeClock();RestoreName();
+        MenuInput(false);StopDiagnostics();ResumeClock();ReleaseWorld();RestoreName();
         HideMapPins();
         if(detailPin.obj)Destroy(detailPin.obj);if(widePin.obj)Destroy(widePin.obj);
         if(pinSprite)Destroy(pinSprite);if(pinTexture)Destroy(pinTexture);
