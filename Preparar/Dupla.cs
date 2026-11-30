@@ -12,11 +12,11 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-[assembly: AssemblyVersion("1.6.1.0")]
+[assembly: AssemblyVersion("1.6.2.0")]
 
 // All Steam and Unity operations run on the main thread.
 [BepInDependency("com.XvX")]
-[BepInPlugin("br.xvx.dupla", "Campanha em dupla", "1.6.1")]
+[BepInPlugin("br.xvx.dupla", "Campanha em dupla", "1.6.2")]
 public sealed partial class Dupla : BaseUnityPlugin {
     static Dupla d;
     const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
@@ -41,8 +41,60 @@ public sealed partial class Dupla : BaseUnityPlugin {
     static bool Id(string s){Guid g;return Guid.TryParseExact(s,"N",out g);}
     
     void Tell(string s){notice=s;expires=Time.realtimeSinceStartup+7;}
-    void OnGUI(){if((launch!=null || active && Time.realtimeSinceStartup<expires) && GUI.Button(new Rect(15,64,140,28),L(launch!=null?"Cancelar espera":"Sair da campanha"))){if(active)ExitPair();else Reset();}
-        if(Time.realtimeSinceStartup<expires || launch!=null)GUI.Box(new Rect(15,15,Mathf.Min(600,Screen.width-30),46),notice=="Selecione o slot {0} da campanha escolhida."?String.Format(L(notice),focusedSlot):L(notice));}
+    Component partnerAvatar;
+    CSteamID avatarOwner;
+    string avatarName;
+    float nextNameLookup;
+    bool quitting;
+    FieldInfo avatarScene;
+    UnityEngine.UI.Text originalName;
+    bool hiddenByUs;
+    GUIStyle nameStyle,noticeStyle;
+    void RestoreName(){
+        if(hiddenByUs && originalName)originalName.enabled=true;
+        hiddenByUs=false;
+    }
+    static void AvatarReady(Component __instance,CSteamID __0){
+        if(!d || __0==SteamUser.GetSteamID())return;
+        d.RestoreName();d.partnerAvatar=__instance;d.avatarOwner=__0;
+        d.avatarName=null;d.nextNameLookup=0;
+        var name=__instance.transform.Find("nameCanva/nameText");
+        d.originalName=name?name.GetComponent<UnityEngine.UI.Text>():null;
+    }
+    void DrawPartnerName(){
+        if(!active || exiting || paused || !partnerAvatar || avatarOwner!=peer ||
+            !partnerAvatar.gameObject.activeInHierarchy || avatarScene==null ||
+            (string)avatarScene.GetValue(partnerAvatar)!=SceneManager.GetActiveScene().name){RestoreName();return;}
+        var camera=Camera.main;if(!camera){RestoreName();return;}
+        var point=camera.WorldToViewportPoint(partnerAvatar.transform.position+Vector3.up*1.65f);
+        if(point.z<=0 || point.x<0 || point.x>1 || point.y<0 || point.y>1){RestoreName();return;}
+        if(Time.realtimeSinceStartup>=nextNameLookup){
+            avatarName=SteamFriends.GetFriendPersonaName(peer);nextNameLookup=Time.realtimeSinceStartup+5;
+        }
+        if(String.IsNullOrWhiteSpace(avatarName)){RestoreName();return;}
+        if(originalName && originalName.enabled){originalName.enabled=false;hiddenByUs=true;}
+        if(nameStyle==null)nameStyle=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,richText=false};
+        nameStyle.fontSize=Mathf.Clamp(Screen.height/57,13,23);
+        float width=Mathf.Min(Screen.width,Mathf.Min(300,nameStyle.CalcSize(new GUIContent(avatarName)).x+20));
+        float height=nameStyle.fontSize+12;
+        var box=new Rect(Mathf.Clamp(point.x*Screen.width-width/2,0,Screen.width-width),
+            Mathf.Clamp((1-point.y)*Screen.height-height,0,Screen.height-height),width,height);
+        GUI.Box(box,GUIContent.none);GUI.Label(box,avatarName,nameStyle);
+    }
+    void OnGUI(){
+        if(quitting)return;
+        DrawPartnerName();
+        if(launch==null && Time.realtimeSinceStartup>=expires)return;
+        if(noticeStyle==null)noticeStyle=new GUIStyle(GUI.skin.box){wordWrap=true,alignment=TextAnchor.MiddleCenter};
+        float width=Mathf.Min(430,Screen.width*.57f),x=Screen.width-width-16;
+        string message=notice=="Selecione o slot {0} da campanha escolhida."?String.Format(L(notice),focusedSlot):L(notice);
+        float height=Mathf.Max(34,noticeStyle.CalcHeight(new GUIContent(message),width)+8);
+        GUI.Box(new Rect(x,16,width,height),message,noticeStyle);
+        if((launch!=null || paused) && GUI.Button(new Rect(x,20+height,width,30),L(launch!=null?"Cancelar espera":"Sair da campanha"))){
+            if(active)ExitPair();else Reset();
+        }
+    }
+    void OnApplicationQuit(){quitting=true;ResumeClock();}
     void Awake(){
         d=this;roomType=AccessTools.TypeByName("SilksongMultiplayer.RoomManager");if(roomType==null)throw new InvalidOperationException("XvX ausente");
         roomId=AccessTools.Field(roomType,"currentRoomID");
@@ -53,6 +105,8 @@ public sealed partial class Dupla : BaseUnityPlugin {
         }
         var h=new Harmony("br.xvx.dupla");
         InstallTitle(h);
+        var avatar=roomType.Assembly.GetType("SilksongMultiplayer.PlayerAvatar");
+        if(avatar!=null){avatarScene=AccessTools.Field(avatar,"mapName");Hook(h,avatar,"Initialize",null,"AvatarReady");}
         Hook(h,typeof(UnityEngine.UI.SaveSlotButton),"OnSubmit","SubmitProfile",null);
         Hook(h,typeof(UIManager),"UIReturnToMainMenu","ReturnFromProfiles",null);
         Hook(h,typeof(UIManager),"UIGoToMainMenu","ReturnFromProfiles",null);
@@ -155,6 +209,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         ResumeClock();launch=null;active=hydrated=enteredWorld=exiting=false;slot=-1;campaign=pair=session=nonce=partnerNonce=mode="";occurrences.Clear();
     }
     void Update(){
+        if(quitting)return;
         if(duoPage && pager && launch==null){
             if(Input.GetKeyDown(KeyCode.PageUp)||Input.GetKeyDown(KeyCode.JoystickButton4))ChangePage(-1);
             if(Input.GetKeyDown(KeyCode.PageDown)||Input.GetKeyDown(KeyCode.JoystickButton5))ChangePage(1);
@@ -173,21 +228,23 @@ public sealed partial class Dupla : BaseUnityPlugin {
                 if(campaign=="")campaign=session;if(!mode.StartsWith("new-"))Bind(Tag());RememberPartner();active=true;lastPulse="";seenPulseAt=now;nextPulse=0;
                 Action start=launch;launch=null;start();Tell("Dupla confirmada. Boa jornada!");return;
             }
+            // XvX normally pumps Steam in FixedUpdate, which stops at timeScale zero.
+            if(paused && Time.timeScale==0 && SteamUser.BLoggedOn())SteamAPI.RunCallbacks();
             if(!GameManager.instance)return;
             if(!GameManager.instance.IsMenuScene())enteredWorld=true;
             else if(enteredWorld){Reset();return;}
             if(exiting)return;
             bool partner=Partner();
             if(!partner && lobby.IsValid() && SteamUser.BLoggedOn() && SteamMatchmaking.GetNumLobbyMembers(lobby)>=2 && (SteamMatchmaking.GetNumLobbyMembers(lobby)!=2 || Pair()!=pair)){ExitPair();return;}
-            if(!partner && lobby.IsValid() && SteamUser.BLoggedOn() && Pair()==pair){
+            if((!partner || now-seenPulseAt>8) && lobby.IsValid() && SteamUser.BLoggedOn() && Pair()==pair){
                 // Reannounce the current handshake if the original peer rejoins the lobby.
                 if(now>=nextPulse){sent.Remove("hello");sent.Remove("ack");Send("hello",mode+"|"+nonce);Send("ack",partnerNonce);}
             }
             if(lobby.IsValid() && SteamUser.BLoggedOn() && now>=nextPulse){Send("pulse",session+"|"+NewId());nextPulse=now+2;}
             var pulse=partner?Read("pulse"):"";if(pulse.StartsWith(session+"|") && pulse!=lastPulse){lastPulse=pulse;seenPulseAt=now;}
-            if(!partner || now-seenPulseAt>8){
-                if(interrupted<0){interrupted=now;oldScale=Time.timeScale;Time.timeScale=0;paused=true;}
-                if(now-interrupted>=25){ExitPair();return;}
+            if(!partner || now-seenPulseAt>15){
+                if(interrupted<0){interrupted=now;oldScale=Time.timeScale;Time.timeScale=0;paused=true;Logger.LogWarning("Reconexão iniciada. Confirmação da dupla: "+partner+"; segundos desde o último sinal: "+(now-seenPulseAt).ToString("F1"));}
+                if(now-interrupted>=45){ExitPair();return;}
                 Tell("Reconectando à dupla… A campanha está pausada.");return;
             }
             if(interrupted>=0){ResumeClock();Tell("Dupla reconectada.");}
