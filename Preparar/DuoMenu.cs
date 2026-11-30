@@ -29,10 +29,10 @@ public sealed partial class Dupla {
     }
     readonly Dictionary<string,string> names=new Dictionary<string,string>();
     void RememberPartner(){
-        try{
-            var p=Path.Combine(Path.GetDirectoryName(LockPath(slot)),"steam-"+peer.m_SteamID+".name");
-            string name=SteamFriends.GetFriendPersonaName(peer);
-            if(!String.IsNullOrWhiteSpace(name)){names[peer.ToString()]=name;File.WriteAllText(p,name);}
+        foreach(var member in others)try{
+            var p=Path.Combine(Path.GetDirectoryName(LockPath(slot)),"steam-"+member.m_SteamID+".name");
+            string name=SteamFriends.GetFriendPersonaName(member);
+            if(!String.IsNullOrWhiteSpace(name)){names[member.ToString()]=name;File.WriteAllText(p,name);}
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     string PeerName(string number){
@@ -107,10 +107,10 @@ public sealed partial class Dupla {
     }
     string PartnerOnCard(string tag){
         var halves=tag.Split('.');if(halves.Length!=2 || !Id(halves[1]))return L("Vínculo indisponível");
-        var ids=halves[0].Split('-');if(ids.Length!=2)return L("Vínculo indisponível");
+        var ids=halves[0].Split('-');if(ids.Length<2 || ids.Length>GroupLimit)return L("Vínculo indisponível");
         string me=self.ToString();
         try{if(SteamUser.BLoggedOn())me=SteamUser.GetSteamID().ToString();}catch(InvalidOperationException){}
-        return ids[0]==me?PeerName(ids[1]):ids[1]==me?PeerName(ids[0]):PeerName(ids[0])+" + "+PeerName(ids[1]);
+        return String.Join(" · ",ids.Where(id=>id!=me).Select(PeerName).ToArray());
     }
     Text CardCaption(SaveSlotButton card){
         Text text;if(captions.TryGetValue(card,out text) && text)return text;
@@ -126,6 +126,7 @@ public sealed partial class Dupla {
         text.resizeTextMinSize=10;text.resizeTextMaxSize=Mathf.Clamp(modelText.fontSize-4,16,23);text.fontSize=text.resizeTextMaxSize;
         captions[card]=text;return text;
     }
+    Button groupInvite;
     void UpdateProfiles(UIManager ui){
         if(!profileTitle && ui.saveProfileTitle){
             profileTitle=ui.saveProfileTitle.GetComponentInChildren<Text>(true);
@@ -133,6 +134,13 @@ public sealed partial class Dupla {
         }
         if(profileTitle && profileTitle.text!=L("Campanhas em dupla"))profileTitle.text=L("Campanhas em dupla");
         ShowPager(ui);bool together=IdentitySafe();string pairHere=together?Pair():"";
+        if(pager && !groupInvite){
+            var invite=PagerLabel(pager.transform,"Convidar",0,1);
+            var r=invite.rectTransform;r.anchorMin=new Vector2(-.42f,0);r.anchorMax=new Vector2(-.02f,1);
+            groupInvite=invite.gameObject.AddComponent<Button>();groupInvite.targetGraphic=invite;
+            groupInvite.onClick.AddListener(delegate{if(lobby.IsValid())SteamFriends.ActivateGameOverlayInviteDialog(lobby);});
+        }
+        if(groupInvite){groupInvite.GetComponent<Text>().text=L("Convidar");groupInvite.gameObject.SetActive(lobby.IsValid() && !HasModal() && SteamMatchmaking.GetNumLobbyMembers(lobby)<GroupLimit);}
         foreach(var card in ui.saveProfileScreen.GetComponentsInChildren<SaveSlotButton>(false)){
             string tag;int index=card.SaveSlotIndex;string state=card.saveFileState.ToString();
             if(!displayedBindings.TryGetValue(index,out tag)){tag=Binding(index);displayedBindings[index]=tag;}
@@ -170,6 +178,7 @@ public sealed partial class Dupla {
         if(state=="Empty" && !Virtual(__instance.SaveSlotIndex)){d.Tell("Use um espaço livre da campanha em dupla.");return false;}
         if(state=="LoadedStats" && tag==""){d.Tell("Este perfil é solo. Escolha um espaço vazio para criar uma campanha.");return false;}
         if(!d.IdentitySafe()){
+            if(d.lobby.IsValid() && SteamMatchmaking.GetNumLobbyMembers(d.lobby)>GroupLimit){d.Tell("Campanhas para 2 a 4 jogadores");return false;}
             if(d.lobby.IsValid()){SteamFriends.ActivateGameOverlayInviteDialog(d.lobby);d.Tell("Convide o parceiro da campanha.");}
             else if(d.room){d.roomType.GetMethod("CreateRoom",F).Invoke(d.room,null);d.Tell("Após criar a sala, selecione o cartão para convidar seu parceiro.");}
             else d.Tell("Aguarde a conexão com a Steam.");
@@ -180,17 +189,17 @@ public sealed partial class Dupla {
         d.wantedNew=state=="Empty";d.focusedSlot=__instance.SaveSlotIndex;return true;
     }
     static readonly Dictionary<string,string[]> words=new Dictionary<string,string[]>(StringComparer.Ordinal){
-        {"Campanhas em dupla",new string[]{"Campanhas em dupla","Co-op campaigns","Campagnes en duo","Campagne in coppia","Koop-Kampagnen","Campañas en pareja","協力キャンペーン","협동 캠페인","Совместные кампании","双人战役","雙人戰役"}},
+        {"Campanhas em dupla",new string[]{"Campanhas cooperativas","Co-op campaigns","Campagnes coopératives","Campagne cooperative","Koop-Kampagnen","Campañas cooperativas","協力キャンペーン","협동 캠페인","Совместные кампании","合作战役","合作戰役"}},
         {"Novidades",new string[]{"Novidades","What's new","Nouveautés","Novità","Neuerungen","Novedades","更新内容","업데이트 소식","Что нового","更新内容","更新內容"}},
         {"Menu no idioma do jogo",new string[]{"Menu no idioma do jogo","Menus follow the game language","Menus dans la langue du jeu","Menu nella lingua del gioco","Menüs in der Spielsprache","Menús en el idioma del juego","ゲームの言語に合わせたメニュー","게임 언어에 맞춘 메뉴","Меню на языке игры","菜单跟随游戏语言","選單跟隨遊戲語言"}},
         {"Convites nos cartões de campanha",new string[]{"Convites nos cartões de campanha","Invite from a campaign slot","Invitation depuis une sauvegarde","Inviti dagli slot campagna","Einladen über Kampagnenplätze","Invitaciones desde las ranuras","セーブ枠から招待","캠페인 슬롯에서 초대","Приглашение из ячейки сохранения","从战役存档邀请","從戰役存檔邀請"}},
         {"Campanha vinculada",new string[]{"Campanha vinculada","Linked campaign","Campagne liée","Campagna collegata","Verknüpfte Kampagne","Campaña vinculada","連携済みキャンペーン","연결된 캠페인","Привязанная кампания","已绑定战役","已綁定戰役"}},
-        {"Nova dupla",new string[]{"Nova dupla","New co-op game","Nouvelle partie en duo","Nuova partita in coppia","Neues Koop-Spiel","Nueva partida en pareja","新しい協力プレイ","새 협동 게임","Новая совместная игра","新建双人游戏","新增雙人遊戲"}},
+        {"Nova dupla",new string[]{"Nova campanha","New campaign","Nouvelle campagne","Nuova campagna","Neue Kampagne","Nueva campaña","新しいキャンペーン","새 캠페인","Новая кампания","新战役","新戰役"}},
         {"Convidar",new string[]{"Convidar","Invite","Inviter","Invita","Einladen","Invitar","招待","초대","Пригласить","邀请","邀請"}},
         {"Criar sala",new string[]{"Criar sala","Create lobby","Créer un salon","Crea stanza","Lobby erstellen","Crear sala","ロビーを作成","로비 만들기","Создать лобби","创建房间","建立房間"}},
         {"Vínculo indisponível",new string[]{"Vínculo indisponível","Partner unavailable","Partenaire indisponible","Partner non disponibile","Partner nicht verfügbar","Compañero no disponible","パートナー不明","파트너 정보 없음","Напарник недоступен","搭档信息不可用","搭檔資訊無法顯示"}},
-        {"Dupla conectada",new string[]{"Dupla conectada","Partner online","Partenaire en ligne","Partner online","Partner online","Compañero en línea","パートナー接続中","파트너 접속 중","Напарник в сети","搭档在线","搭檔在線"}},
-        {"Dupla ausente",new string[]{"Dupla ausente","Partner offline","Partenaire hors ligne","Partner offline","Partner offline","Compañero desconectado","パートナー未接続","파트너 오프라인","Напарник не в сети","搭档离线","搭檔離線"}},
+        {"Dupla conectada",new string[]{"Grupo conectado","Group online","Groupe connecté","Gruppo connesso","Gruppe verbunden","Grupo conectado","グループ接続中","그룹 연결됨","Группа в сети","小组在线","小組在線"}},
+        {"Dupla ausente",new string[]{"Grupo incompleto","Group incomplete","Groupe incomplet","Gruppo incompleto","Gruppe unvollständig","Grupo incompleto","メンバー不足","그룹 인원 부족","Неполная группа","成员未齐","成員未齊"}},
         {"Anterior",new string[]{"Anterior","Previous","Précédente","Precedente","Zurück","Anterior","前へ","이전","Назад","上一页","上一頁"}},
         {"Próxima",new string[]{"Próxima","Next","Suivante","Successiva","Weiter","Siguiente","次へ","다음","Далее","下一页","下一頁"}},
         {"Página",new string[]{"Página","Page","Page","Pagina","Seite","Página","ページ","페이지","Страница","页","頁"}},
@@ -209,14 +218,14 @@ public sealed partial class Dupla {
         {"Aguardando a escolha do outro jogador…",new string[]{"Aguardando a escolha do outro jogador…","Waiting for your partner’s choice…","En attente du choix du partenaire…","In attesa della scelta del partner…","Warte auf die Auswahl des Partners…","Esperando la elección de tu compañero…","相手の選択を待っています…","파트너의 선택을 기다리는 중…","Ожидание выбора напарника…","等待搭档选择…","等待搭檔選擇…"}},
         {"Aguardando a dupla escolher a mesma campanha e modo…",new string[]{"Aguardando a dupla escolher a mesma campanha e modo…","Waiting for both players to select the same campaign and mode…","En attente du même choix de campagne et de mode…","In attesa che entrambi scelgano la stessa campagna e modalità…","Beide müssen dieselbe Kampagne und denselben Modus wählen…","Esperando a que ambos elijan la misma campaña y modo…","二人が同じキャンペーンとモードを選ぶのを待っています…","두 사람이 같은 캠페인과 모드를 선택하기를 기다리는 중…","Ожидание выбора одинаковой кампании и режима…","等待双方选择相同的战役和模式…","等待雙方選擇相同的戰役與模式…"}},
         {"A dupla não confirmou. Confira a sala e selecione o slot novamente.",new string[]{"A dupla não confirmou. Confira a sala e selecione o slot novamente.","No confirmation. Check the lobby and select the slot again.","Confirmation manquante. Vérifiez le salon et resélectionnez la sauvegarde.","Conferma mancante. Controlla la stanza e riseleziona lo slot.","Bestätigung fehlt. Prüfe die Lobby und wähle den Platz erneut.","Falta confirmación. Comprueba la sala y vuelve a elegir la ranura.","確認できませんでした。ロビーを確認し枠を選び直してください。","확인되지 않았습니다. 로비를 확인하고 슬롯을 다시 선택하세요.","Нет подтверждения. Проверьте лобби и снова выберите ячейку.","未获确认。请检查房间并重新选择存档。","未獲確認。請檢查房間並重新選取存檔。"}},
-        {"Dupla confirmada. Boa jornada!",new string[]{"Dupla confirmada. Boa jornada!","Partner confirmed. Safe travels!","Duo confirmé. Bon voyage !","Coppia confermata. Buon viaggio!","Duo bestätigt. Gute Reise!","¡Pareja confirmada! ¡Buen viaje!","ペアを確認しました。よい旅を！","파트너 확인 완료. 즐거운 여행 되세요!","Напарник подтверждён. Счастливого пути!","搭档已确认。旅途愉快！","搭檔已確認。旅途愉快！"}},
-        {"Reconectando à dupla… A campanha está pausada.",new string[]{"Reconectando à dupla… A campanha está pausada.","Reconnecting… Campaign paused.","Reconnexion… Campagne en pause.","Riconnessione… Campagna in pausa.","Verbindung wird wiederhergestellt… Kampagne pausiert.","Reconectando… Campaña en pausa.","再接続中… キャンペーンを一時停止しました。","재연결 중… 캠페인이 일시 정지되었습니다.","Восстановление связи… Кампания приостановлена.","正在重连… 战役已暂停。","正在重新連線… 戰役已暫停。"}},
-        {"Dupla reconectada.",new string[]{"Dupla reconectada.","Partner reconnected.","Partenaire reconnecté.","Partner riconnesso.","Partner wieder verbunden.","Compañero reconectado.","再接続しました。","파트너가 다시 연결되었습니다.","Связь с напарником восстановлена.","搭档已重新连接。","搭檔已重新連線。"}},
+        {"Dupla confirmada. Boa jornada!",new string[]{"Grupo confirmado. Boa jornada!","Group confirmed. Safe travels!","Groupe confirmé. Bon voyage !","Gruppo confermato. Buon viaggio!","Gruppe bestätigt. Gute Reise!","¡Grupo confirmado! ¡Buen viaje!","全員の準備ができました。よい旅を！","그룹 확인 완료. 즐거운 여행 되세요!","Группа готова. Счастливого пути!","队伍已确认。旅途愉快！","隊伍已確認。旅途愉快！"}},
+        {"Reconectando à dupla… A campanha está pausada.",new string[]{"Reconectando ao grupo… Campanha pausada.","Reconnecting to the group… Campaign paused.","Reconnexion au groupe… Campagne en pause.","Riconnessione al gruppo… Campagna in pausa.","Gruppe wird verbunden… Kampagne pausiert.","Reconectando al grupo… Campaña en pausa.","再接続中… キャンペーンを一時停止しました。","그룹 재연결 중… 캠페인이 일시 정지되었습니다.","Восстановление связи с группой… Кампания приостановлена.","正在重新连接小组… 战役已暂停。","正在重新連線至小組… 戰役已暫停。"}},
+        {"Dupla reconectada.",new string[]{"Grupo reconectado.","Group reconnected.","Groupe reconnecté.","Gruppo riconnesso.","Gruppe wieder verbunden.","Grupo reconectado.","グループが再接続しました。","그룹이 다시 연결되었습니다.","Связь с группой восстановлена.","小组已重连。","小組已重新連線。"}},
         {"Não foi possível preparar o save da dupla.",new string[]{"Não foi possível preparar o save da dupla.","Could not prepare the co-op save.","Impossible de préparer la sauvegarde en duo.","Impossibile preparare il salvataggio cooperativo.","Koop-Spielstand konnte nicht vorbereitet werden.","No se pudo preparar la partida cooperativa.","協力セーブを準備できませんでした。","협동 저장 파일을 준비할 수 없습니다.","Не удалось подготовить совместное сохранение.","无法准备双人存档。","無法準備雙人存檔。"}},
         {"A sessão da dupla terminou. Voltando ao menu.",new string[]{"A sessão da dupla terminou. Voltando ao menu.","Session ended. Returning to the menu.","Session terminée. Retour au menu.","Sessione terminata. Ritorno al menu.","Sitzung beendet. Zurück zum Menü.","Sesión terminada. Volviendo al menú.","セッションが終了しました。メニューに戻ります。","세션이 종료되었습니다. 메뉴로 돌아갑니다.","Сеанс завершён. Возврат в меню.","会话已结束。正在返回菜单。","連線已結束。正在返回選單。"}},
         {"Confirme o novo jogo com a dupla no menu.",new string[]{"Confirme o novo jogo com a dupla no menu.","Confirm the new game together in the menu.","Confirmez la nouvelle partie à deux dans le menu.","Confermate insieme la nuova partita nel menu.","Bestätigt das neue Spiel gemeinsam im Menü.","Confirmen la nueva partida juntos en el menú.","メニューで二人とも新規ゲームを確定してください。","메뉴에서 두 사람 모두 새 게임을 확인하세요.","Вместе подтвердите новую игру в меню.","请双方在菜单中确认新游戏。","請雙方在選單中確認新遊戲。"}},
         {"Este save requer a dupla original.",new string[]{"Este save requer a dupla original.","This save requires the original pair.","Cette sauvegarde nécessite le duo d’origine.","Serve la coppia originale per questo salvataggio.","Dieser Spielstand erfordert das ursprüngliche Duo.","Esta partida requiere la pareja original.","このセーブには元のペアが必要です。","처음 함께한 두 플레이어가 필요합니다.","Для сохранения нужны оба прежних игрока.","此存档需要原来的两位玩家。","此存檔需要原來的兩位玩家。"}},
-        {"Aguardando a dupla chegar à mesma sequência…",new string[]{"Aguardando a dupla chegar à mesma sequência…","Waiting for your partner to reach the cutscene…","En attente du partenaire pour la cinématique…","In attesa del partner per la sequenza…","Warte am Start der Zwischensequenz auf den Partner…","Esperando a tu compañero para la escena…","パートナーがイベントに到着するのを待っています…","파트너가 컷신에 도착하기를 기다리는 중…","Ожидание напарника у начала сцены…","等待搭档到达过场动画触发点…","等待搭檔抵達過場動畫觸發點…"}},
+        {"Aguardando a dupla chegar à mesma sequência…",new string[]{"Aguardando o grupo chegar à cena…","Waiting for the group to reach the cutscene…","En attente du groupe pour la cinématique…","In attesa del gruppo per la sequenza…","Warte auf die Gruppe am Start der Zwischensequenz…","Esperando al grupo para la escena…","全員がイベントに到着するのを待っています…","그룹이 컷신에 도착하기를 기다리는 중…","Ожидание группы у начала сцены…","等待全员到达过场动画触发点…","等待全員抵達過場動畫觸發點…"}},
         {"Geral",new string[]{"Geral","General","Général","Generale","Allgemein","General","一般","일반","Общие","常规","一般"}},
         {"Ativar PvP",new string[]{"Ativar PvP","Enable PvP","Activer le JcJ","Attiva PvP","PvP aktivieren","Activar JcJ","対人戦を有効化","PvP 활성화","Включить PvP","开启对战","啟用對戰"}},
         {"Mostrar recados",new string[]{"Mostrar recados","Show messages","Afficher les messages","Mostra messaggi","Nachrichten anzeigen","Mostrar mensajes","メッセージを表示","메시지 표시","Показывать сообщения","显示留言","顯示留言"}},
@@ -312,12 +321,13 @@ public sealed partial class Dupla {
         {"Convite de campanha",new string[]{"Convite de campanha","Campaign invitation","Invitation de campagne","Invito alla campagna","Kampagneneinladung","Invitación de campaña","キャンペーンへの招待","캠페인 초대","Приглашение в кампанию","战役邀请","戰役邀請"}},
         {"Confirmar",new string[]{"Confirmar","Confirm","Confirmer","Conferma","Bestätigen","Confirmar","確認","확인","Подтвердить","确认","確認"}},
         {"Aguardando confirmação",new string[]{"Aguardando confirmação","Waiting for confirmation","En attente de confirmation","In attesa di conferma","Warte auf Bestätigung","Esperando confirmación","確認待ち","확인 대기 중","Ожидание подтверждения","等待确认","等待確認"}},
-        {"Carregando a dupla",new string[]{"Carregando a dupla","Waiting for both players to load","En attente du chargement des deux joueurs","In attesa del caricamento di entrambi","Warte auf beide Spieler","Esperando la carga de ambos jugadores","二人の読み込みを待っています","두 플레이어의 로딩 대기 중","Ожидание загрузки обоих игроков","等待双方加载","等待雙方載入"}},
+        {"Carregando a dupla",new string[]{"Aguardando o grupo carregar","Waiting for the group to load","Chargement du groupe","Caricamento del gruppo","Warten auf die Gruppe","Esperando la carga del grupo","全員の読み込みを待っています","그룹 로딩 대기 중","Ожидание загрузки группы","等待全员加载","等待全員載入"}},
         {"Morte permanente",new string[]{"Morte permanente","Permadeath","Mort permanente","Morte permanente","Permanenter Tod","Muerte permanente","永久死亡","영구 사망","Перманентная смерть","永久死亡","永久死亡"}},
         {"Desafio de chefes",new string[]{"Desafio de chefes","Boss rush","Défi des boss","Sfida dei boss","Boss-Ansturm","Desafío de jefes","ボスラッシュ","보스 러시","Испытание боссами","首领挑战","頭目挑戰"}},
         {"Espaço de campanha indisponível",new string[]{"Espaço de campanha indisponível","Campaign slot unavailable","Emplacement indisponible","Slot campagna non disponibile","Kampagnenplatz nicht verfügbar","Ranura no disponible","セーブ枠が利用できません","캠페인 슬롯 사용 불가","Ячейка кампании недоступна","战役存档位不可用","戰役存檔欄位無法使用"}},
         {"O anfitrião escolhe a campanha",new string[]{"O anfitrião escolhe a campanha","The host chooses the campaign","L’hôte choisit la campagne","L’host sceglie la campagna","Der Host wählt die Kampagne","El anfitrión elige la campaña","ホストがキャンペーンを選択します","호스트가 캠페인을 선택합니다","Кампанию выбирает хозяин лобби","房主选择战役","房主選擇戰役"}},
         {"Reconexão durante a partida",new string[]{"Reconexão durante a partida","Reconnecting during play","Reconnexion en jeu","Riconnessione in partita","Wiederverbindung im Spiel","Reconexión durante la partida","プレイ中の再接続","플레이 중 재연결","Переподключение в игре","游戏中重新连接","遊戲中重新連線"}},
+        {"Campanhas para 2 a 4 jogadores",new string[]{"Campanhas para 2 a 4 jogadores","Campaigns for 2–4 players","Campagnes pour 2 à 4 joueurs","Campagne per 2–4 giocatori","Kampagnen für 2–4 Spieler","Campañas para 2–4 jugadores","2～4人用キャンペーン","2~4인 캠페인","Кампании для 2–4 игроков","2至4人战役","2至4人戰役"}},
     };
     static readonly string[] langs={"PT","EN","FR","IT","DE","ES","JA","KO","RU","ZH","ZH_TW"};
     static int languageIndex=1;
@@ -396,7 +406,7 @@ public sealed partial class Dupla {
         news.SetActive(startRow.isActiveAndEnabled && startRow.IsInteractable() && !duoPage);
         newsTitle.font=newsBody.font=modelText.font;
         newsTitle.text=L("Novidades")+"   ·   Multiplayer "+Info.Metadata.Version.ToString(3);
-        newsBody.text="• "+L("Reconexão durante a partida")+"\n• "+L("Carregando a dupla");
+        newsBody.text=L("Campanhas em dupla")+"   ·   2–4\n"+L("O anfitrião escolhe a campanha");
     }
 
 }
