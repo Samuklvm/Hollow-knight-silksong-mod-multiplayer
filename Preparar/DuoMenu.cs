@@ -190,6 +190,7 @@ public sealed partial class Dupla {
     }
     static readonly Dictionary<string,string[]> words=new Dictionary<string,string[]>(StringComparer.Ordinal){
         {"Campanhas em dupla",new string[]{"Campanhas cooperativas","Co-op campaigns","Campagnes coopératives","Campagne cooperative","Koop-Kampagnen","Campañas cooperativas","協力キャンペーン","협동 캠페인","Совместные кампании","合作战役","合作戰役"}},
+        {"Correção na instalação e na atualização da campanha",new string[]{"Correção na instalação e na atualização da campanha","Fixed campaign installation and updates","Installation et mise à jour de la campagne corrigées","Corretta l’installazione e l’aggiornamento della campagna","Installation und Aktualisierung der Kampagne korrigiert","Corregidas la instalación y la actualización de la campaña","キャンペーンのインストールと更新を修正","캠페인 설치 및 업데이트 오류 수정","Исправлены установка и обновление кампании","修复战役安装和更新问题","修正戰役安裝與更新問題"}},
         {"Novidades",new string[]{"Novidades","What's new","Nouveautés","Novità","Neuerungen","Novedades","更新内容","업데이트 소식","Что нового","更新内容","更新內容"}},
         {"Menu no idioma do jogo",new string[]{"Menu no idioma do jogo","Menus follow the game language","Menus dans la langue du jeu","Menu nella lingua del gioco","Menüs in der Spielsprache","Menús en el idioma del juego","ゲームの言語に合わせたメニュー","게임 언어에 맞춘 메뉴","Меню на языке игры","菜单跟随游戏语言","選單跟隨遊戲語言"}},
         {"Convites nos cartões de campanha",new string[]{"Convites nos cartões de campanha","Invite from a campaign slot","Invitation depuis une sauvegarde","Inviti dagli slot campagna","Einladen über Kampagnenplätze","Invitaciones desde las ranuras","セーブ枠から招待","캠페인 슬롯에서 초대","Приглашение из ячейки сохранения","从战役存档邀请","從戰役存檔邀請"}},
@@ -406,7 +407,7 @@ public sealed partial class Dupla {
         news.SetActive(startRow.isActiveAndEnabled && startRow.IsInteractable() && !duoPage);
         newsTitle.font=newsBody.font=modelText.font;
         newsTitle.text=L("Novidades")+"   ·   Multiplayer "+Info.Metadata.Version.ToString(3);
-        newsBody.text=L("Campanhas em dupla")+"   ·   2–4\n"+L("O anfitrião escolhe a campanha");
+        newsBody.text=L("Correção na instalação e na atualização da campanha");
     }
 
 }

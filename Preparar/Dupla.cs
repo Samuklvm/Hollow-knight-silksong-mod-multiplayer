@@ -12,11 +12,11 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-[assembly: AssemblyVersion("1.8.0.0")]
+[assembly: AssemblyVersion("1.8.1.0")]
 
 // All Steam and Unity operations run on the main thread.
 [BepInDependency("com.XvX")]
-[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.8.0")]
+[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.8.1")]
 public sealed partial class Dupla : BaseUnityPlugin {
     static Dupla d;
     const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
@@ -607,11 +607,11 @@ public sealed partial class Dupla : BaseUnityPlugin {
         int n;d.occurrences.TryGetValue(key,out n);d.occurrences[key]=++n;
         __result=d.WaitForBoth(__result,__instance,key,n,d.session);
     }
-    IEnumerator WaitForBoth(IEnumerator original,Component owner,string key,int count,string current){
+    IEnumerator WaitForBoth(IEnumerator original,Component sequenceOwner,string key,int count,string current){
         string channel="v"+key.Substring(0,16),ticket=current+"."+count;
         bool host=Host();uint start=0;float last=-10,nextCheck=0;const string gateNotice="Aguardando a dupla chegar à mesma sequência…";
         try{
-            while(active && !exiting && session==current && owner){
+            while(active && !exiting && session==current && sequenceOwner){
                 float clock=Time.realtimeSinceStartup;
                 if(paused || waitingWorld || clock<nextCheck){yield return null;continue;}
                 nextCheck=clock+.2f;
@@ -621,7 +621,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
                 if(votes.All(v=>v.StartsWith(ticket+"|",StringComparison.Ordinal))){
                     uint now=SteamUtils.GetServerRealTime();
                     if(host && start==0)start=now+3;
-                    if(!host){var hostVote=Read(owner,channel).Split('|');uint proposal;
+                    if(!host){var hostVote=Read(this.owner,channel).Split('|');uint proposal;
                         if(hostVote.Length==2 && hostVote[0]==ticket && UInt32.TryParse(hostVote[1],out proposal))start=proposal;}
                     Send(channel,ticket+"|"+start);
                     if(start!=0 && votes.All(v=>v==ticket+"|"+start) && now>=start)break;
@@ -630,7 +630,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
                 yield return null;
             }
             if(notice==gateNotice)expires=0;
-            while(active && !exiting && current==session && owner){
+            while(active && !exiting && current==session && sequenceOwner){
                 if(paused || waitingWorld){yield return null;continue;}
                 if(!original.MoveNext())break;
                 yield return original.Current;
