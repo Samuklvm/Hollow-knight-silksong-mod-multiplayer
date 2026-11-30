@@ -306,6 +306,7 @@ public sealed partial class Dupla {
         {"Falha ao enviar o recado: {0}\n{1}",new string[]{"Falha ao enviar o recado: {0}\n{1}","Message could not be sent: {0}\n{1}","Échec de l’envoi : {0}\n{1}","Invio non riuscito: {0}\n{1}","Senden fehlgeschlagen: {0}\n{1}","Error al enviar: {0}\n{1}","送信失敗: {0}\n{1}","전송 실패: {0}\n{1}","Ошибка отправки: {0}\n{1}","发送失败: {0}\n{1}","傳送失敗: {0}\n{1}"}},
         {"Falha ao carregar os recados: {0}\n{1}",new string[]{"Falha ao carregar os recados: {0}\n{1}","Could not load messages: {0}\n{1}","Échec du chargement : {0}\n{1}","Caricamento non riuscito: {0}\n{1}","Laden fehlgeschlagen: {0}\n{1}","Error al cargar: {0}\n{1}","読み込み失敗: {0}\n{1}","불러오기 실패: {0}\n{1}","Ошибка загрузки: {0}\n{1}","加载失败: {0}\n{1}","載入失敗: {0}\n{1}"}},
         {"<color=#FFCC55>Confira se o Radmin está na rede do anfitrião\ne se o firewall dele permite a porta TCP/UDP do jogo.</color>\n",new string[]{"<color=#FFCC55>Confira se o Radmin está na rede do anfitrião\ne se o firewall dele permite a porta TCP/UDP do jogo.</color>\n","<color=#FFCC55>Check the host’s Radmin network and TCP/UDP firewall rules.</color>\n","<color=#FFCC55>Vérifiez le réseau Radmin de l’hôte et son pare-feu TCP/UDP.</color>\n","<color=#FFCC55>Verifica la rete Radmin e il firewall TCP/UDP dell’host.</color>\n","<color=#FFCC55>Radmin-Netzwerk und TCP/UDP-Firewall des Hosts prüfen.</color>\n","<color=#FFCC55>Comprueba la red Radmin y el cortafuegos TCP/UDP del anfitrión.</color>\n","<color=#FFCC55>ホストの Radmin ネットワークと TCP/UDP ファイアウォールを確認してください。</color>\n","<color=#FFCC55>호스트의 Radmin 네트워크와 TCP/UDP 방화벽을 확인하세요.</color>\n","<color=#FFCC55>Проверьте сеть Radmin хоста и правила TCP/UDP его брандмауэра.</color>\n","<color=#FFCC55>请检查房主的 Radmin 网络及 TCP/UDP 防火墙。</color>\n","<color=#FFCC55>請確認房主的 Radmin 網路及 TCP/UDP 防火牆。</color>\n"}},
+        {"Inicialização pela biblioteca Steam",new string[]{"Inicialização pela biblioteca Steam","Launch from your Steam library","Lancement depuis la bibliothèque Steam","Avvio dalla libreria Steam","Start aus der Steam-Bibliothek","Inicio desde la biblioteca de Steam","Steam ライブラリから起動","Steam 라이브러리에서 실행","Запуск из библиотеки Steam","从 Steam 库启动","從 Steam 收藏庫啟動"}},
     };
     static readonly string[] langs={"PT","EN","FR","IT","DE","ES","JA","KO","RU","ZH","ZH_TW"};
     static int languageIndex=1;
@@ -384,7 +385,7 @@ public sealed partial class Dupla {
         news.SetActive(startRow.isActiveAndEnabled && startRow.IsInteractable() && !duoPage);
         newsTitle.font=newsBody.font=modelText.font;
         newsTitle.text=L("Novidades")+"   ·   Multiplayer "+Info.Metadata.Version.ToString(3);
-        newsBody.text="• "+L("Menu no idioma do jogo")+"\n• "+L("Convites nos cartões de campanha");
+        newsBody.text="• "+L("Inicialização pela biblioteca Steam");
     }
 
 }
