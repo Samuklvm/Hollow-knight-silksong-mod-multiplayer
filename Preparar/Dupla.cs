@@ -12,11 +12,11 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyVersion("1.9.1.0")]
 
 // All Steam and Unity operations run on the main thread.
 [BepInDependency("com.XvX")]
-[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.9.0")]
+[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.9.1")]
 public sealed partial class Dupla : BaseUnityPlugin {
     static Dupla d;
     const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
@@ -95,6 +95,46 @@ public sealed partial class Dupla : BaseUnityPlugin {
         if(quitting)return;
         DrawPartnerName();
         DrawCampaignUI();
+        if(BotControlsVisible())DrawBotControls();
+    }
+    bool botCursorOwned,previousCursorVisible;
+    CursorLockMode previousCursorLock;
+    GUIStyle botButtonStyle;
+    bool BotControlsVisible(){return bot!=null && active && enteredWorld && !exiting && (!waitingWorld || paused);}
+    void UpdateBotCursor(){
+        if(!BotControlsVisible()){ReleaseBotCursor();return;}
+        if(!botCursorOwned){
+            previousCursorVisible=Cursor.visible;
+            previousCursorLock=Cursor.lockState;
+            botCursorOwned=true;
+        }
+        if(Cursor.lockState!=CursorLockMode.None)Cursor.lockState=CursorLockMode.None;
+        if(!Cursor.visible)Cursor.visible=true;
+    }
+    void ReleaseBotCursor(){
+        if(!botCursorOwned)return;
+        Cursor.lockState=previousCursorLock;Cursor.visible=previousCursorVisible;botCursorOwned=false;
+    }
+    void ToggleBotLink(){
+        bot.offline=!bot.offline;
+        Diag("INFO","teste.udp","offline="+bot.offline);
+        Tell(bot.offline?"Bot desconectado":"Bot reconectado");
+    }
+    void LogBotTraffic(){
+        Diag("INFO","teste.udp","rx_bot="+bot.received+" rx_jogo="+bot.returned+" mapa="+(bot.Read("map")!="")+" progresso="+(bot.Read("flags")!=""));
+        Tell("Diagnóstico do bot gravado");
+    }
+    void DrawBotControls(){
+        Rect area=Screen.safeArea;
+        float width=Mathf.Min(300,area.width*.38f);
+        float height=Mathf.Clamp(area.height*.052f,32,50);
+        var row=new Rect(area.xMax-width-12,Screen.height-area.yMax+12,width,height);
+        if(botButtonStyle==null)botButtonStyle=new GUIStyle(GUI.skin.button){wordWrap=true};
+        botButtonStyle.font=campaignFont?campaignFont:GUI.skin.font;
+        botButtonStyle.fontSize=Mathf.Clamp((int)(height*.42f),13,21);
+        if(GUI.Button(row,L(bot.offline?"Reconectar bot":"Desconectar bot"),botButtonStyle))ToggleBotLink();
+        row.y+=height+4;
+        if(GUI.Button(row,L("Registrar diagnóstico"),botButtonStyle))LogBotTraffic();
     }
     string offer="",ignoredOffer="",acceptedOffer="";
     bool acceptingOffer,waitingWorld,holdingWorld;
@@ -176,7 +216,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     const int TestStart=20001;
     static bool TestIndex(int index){return index>=TestStart && index<TestStart+4;}
     void CloseTest(){
-        if(bot!=null)bot.Dispose();bot=null;testPage=false;
+        ReleaseBotCursor();if(bot!=null)bot.Dispose();bot=null;testPage=false;
         roster=new CSteamID[0];others=new CSteamID[0];rosterKey="";sent.Clear();
     }
     void OpenTest(){
@@ -551,15 +591,11 @@ public sealed partial class Dupla : BaseUnityPlugin {
     void Update(){
         if(quitting)return;
         if(bot==null && !duoPage && SceneManager.GetActiveScene().name=="Menu_Title" && Input.GetKeyDown(KeyCode.F8))OpenTest();
-        if(bot!=null && active && enteredWorld && Input.GetKeyDown(KeyCode.F9)){
-            bot.offline=!bot.offline;
-            Diag("INFO","teste.udp","offline="+bot.offline);
-            Tell(bot.offline?"Bot desconectado (F9)":"Bot reconectado");
+        if(BotControlsVisible()){
+            if(Input.GetKeyDown(KeyCode.F9))ToggleBotLink();
+            if(Input.GetKeyDown(KeyCode.F10))LogBotTraffic();
         }
-        if(bot!=null && active && Input.GetKeyDown(KeyCode.F10)){
-            Diag("INFO","teste.udp","rx_bot="+bot.received+" rx_jogo="+bot.returned+" mapa="+(bot.Read("map")!="")+" progresso="+(bot.Read("flags")!=""));
-            Tell("Diagnóstico do bot gravado");
-        }
+        UpdateBotCursor();
         if(active && !exiting && (paused || holdingWorld) && (Input.GetKeyDown(KeyCode.Escape)||Input.GetKeyDown(KeyCode.JoystickButton1)))RequestGameplayExit();
         MenuInput(HasModal() && SceneManager.GetActiveScene().name=="Menu_Title");
         if(offer!="" && (Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.JoystickButton0)))ReplyOffer(true);
