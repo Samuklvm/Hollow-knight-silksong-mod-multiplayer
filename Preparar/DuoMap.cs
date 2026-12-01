@@ -45,7 +45,9 @@ public sealed partial class Dupla {
 
     // Only a visual proxy. It has no physics, combat or progression components.
     sealed class SceneCompanion{
-        public SpriteRenderer body;
+        public Renderer body;
+        public MeshFilter mesh;
+        public Renderer source;
         public Vector3 target;
         public string scene,name;
         public float sampleTime;
@@ -53,25 +55,56 @@ public sealed partial class Dupla {
         public void Destroy(){if(body)UnityEngine.Object.Destroy(body.gameObject);}
     }
     readonly Dictionary<CSteamID,SceneCompanion> companions=new Dictionary<CSteamID,SceneCompanion>();
-    Texture2D mothTexture;
-    Sprite mothSprite;
-    Sprite CompanionSprite(){
-        if(mothSprite)return mothSprite;
-        const int size=64;
-        var pixels=new Color32[size*size];
-        for(int y=0;y<size;y++)for(int x=0;x<size;x++){
-            float u=Mathf.Abs((x-31.5f)/30f),v=(y-31.5f)/30f;
-            float wing=(u-.43f)*(u-.43f)/.16f+(v-.12f-u*.47f)*(v-.12f-u*.47f)/.10f;
-            float tail=(u-.28f)*(u-.28f)/.067f+(v+.20f+u*.30f)*(v+.20f+u*.30f)/.047f;
-            float core=u*u/.022f+v*v/.31f;
-            if(core<1)pixels[y*size+x]=new Color32(255,238,184,255);
-            else if(wing<1 || tail<1)pixels[y*size+x]=Mathf.Min(wing,tail)>.74f?
-                new Color32(30,84,102,255):new Color32(140,236,226,245);
+    HeroController visualHero;
+    Renderer heroBody;
+    MeshFilter heroMesh;
+    float retryVisual;
+    MaterialPropertyBlock heroProperties;
+    bool FindHeroBody(HeroController hero,float now){
+        if(hero==visualHero && heroBody)return true;
+        if(hero==visualHero && now<retryVisual)return false;
+        visualHero=hero;retryVisual=now+.5f;heroMesh=null;heroBody=null;
+        // Prefer the hero's root. Locate the animated body on builds with a child rig.
+        foreach(var renderer in hero.GetComponentsInChildren<Renderer>(true)){
+            if(renderer.transform!=hero.transform && !renderer.GetComponent("tk2dSpriteAnimator") &&
+               !renderer.GetComponent("tk2dSprite") && !renderer.GetComponent<Animator>())continue;
+            var sprite=renderer as SpriteRenderer;
+            if(sprite && sprite.sprite){heroBody=sprite;return true;}
+            var mesh=renderer.GetComponent<MeshFilter>();
+            if(renderer is MeshRenderer && mesh && mesh.sharedMesh){heroBody=renderer;heroMesh=mesh;return true;}
         }
-        mothTexture=new Texture2D(size,size,TextureFormat.RGBA32,false);
-        mothTexture.SetPixels32(pixels);mothTexture.Apply(false,true);
-        mothSprite=Sprite.Create(mothTexture,new Rect(0,0,size,size),new Vector2(.5f,.5f),36);
-        return mothSprite;
+        return false;
+    }
+    void ShowHornet(SceneCompanion view,HeroController hero){
+        if(!view.body || view.source!=heroBody){
+            view.Destroy();
+            var obj=new GameObject("Multiplayer • "+view.name);
+            obj.layer=heroBody.gameObject.layer;
+            if(heroMesh){
+                view.mesh=obj.AddComponent<MeshFilter>();view.body=obj.AddComponent<MeshRenderer>();
+            }else{
+                view.mesh=null;view.body=obj.AddComponent<SpriteRenderer>();
+            }
+            view.source=heroBody;view.body.enabled=false;
+            Diag("INFO","avatar.visual","Visual da Hornet associado.");
+        }
+        if(heroMesh)view.mesh.sharedMesh=heroMesh.sharedMesh;
+        else{
+            var source=(SpriteRenderer)heroBody;
+            var copy=(SpriteRenderer)view.body;
+            if(source.sprite)copy.sprite=source.sprite;
+            copy.flipX=source.flipX;copy.flipY=source.flipY;
+        }
+        if(view.body.sharedMaterial!=heroBody.sharedMaterial)view.body.sharedMaterial=heroBody.sharedMaterial;
+        if(heroProperties==null)heroProperties=new MaterialPropertyBlock();
+        heroBody.GetPropertyBlock(heroProperties);view.body.SetPropertyBlock(heroProperties);
+        view.body.sortingLayerID=heroBody.sortingLayerID;view.body.sortingOrder=heroBody.sortingOrder;
+        var transform=view.body.transform;
+        transform.rotation=heroBody.transform.rotation;
+        transform.localScale=heroBody.transform.lossyScale;
+        var position=view.target+(heroBody.transform.position-hero.transform.position);
+        transform.position=view.body.enabled?Vector3.Lerp(transform.position,position,1-Mathf.Exp(-12*Time.unscaledDeltaTime)):position;
+        view.body.enabled=true;
     }
     bool NativeBodyReady(CSteamID member,string scene,Vector3 target){
         AvatarLabel label;
@@ -106,18 +139,9 @@ public sealed partial class Dupla {
             var view=item.Value;
             if(!gm || !HeroController.instance || gm.IsInSceneTransition || view.scene!=gm.sceneName ||
                now-view.sampleTime>4 || bot!=null && bot.offline || NativeBodyReady(item.Key,view.scene,view.target)){view.Hide();continue;}
-            if(!view.body){
-                var obj=new GameObject("Multiplayer • "+view.name);
-                obj.layer=HeroController.instance.gameObject.layer;
-                view.body=obj.AddComponent<SpriteRenderer>();view.body.sprite=CompanionSprite();
-                var reference=HeroController.instance.GetComponentInChildren<Renderer>();
-                if(reference){view.body.sortingLayerID=reference.sortingLayerID;view.body.sortingOrder=Math.Min(32767,reference.sortingOrder+1);}
-                view.body.enabled=false;
-                Diag("INFO","avatar.visual","Representação de cena criada.");
-            }
-            Vector3 position=view.target+Vector3.up*(.35f+.12f*Mathf.Sin(now*4f));
-            view.body.transform.position=view.body.enabled?Vector3.Lerp(view.body.transform.position,position,1-Mathf.Exp(-12*Time.unscaledDeltaTime)):position;
-            view.body.enabled=true;
+            var hero=HeroController.instance;
+            if(FindHeroBody(hero,now))ShowHornet(view,hero);
+            else view.Hide();
         }
     }
     void DrawCompanionNames(){
@@ -274,7 +298,7 @@ public sealed partial class Dupla {
     void OnDestroy(){
         MenuInput(false);StopDiagnostics();ResumeClock();ReleaseWorld();RestoreName();
         ClearMapPins();
-        if(mothSprite)Destroy(mothSprite);if(mothTexture)Destroy(mothTexture);
+
         if(pinSprite)Destroy(pinSprite);if(pinTexture)Destroy(pinTexture);
     }
 }
