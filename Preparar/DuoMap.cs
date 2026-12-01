@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Text;
 using System.Collections.Generic;
 using Steamworks;
 using System.Linq;
@@ -250,6 +251,7 @@ public sealed partial class Dupla {
             if(mapSession!=session){ClearMapPins();mapSession=session;}
             Send("map",LocalReport(gm));
             ReceivePings(now);ReceiveSkipVotes();RefreshPanel();
+            SyncEnemies(now);TickFights(now);
             foreach(var member in others){
                 PlayerPins pins;if(!markers.TryGetValue(member,out pins))markers[member]=pins=new PlayerPins();
                 UpdatePlayerPin(member,pins,gm,now);
@@ -454,8 +456,131 @@ public sealed partial class Dupla {
         GUI.color=old;
     }
 
+    // ── Inimigos compartilhados ─────────────────────────────────────────────
+    // Cada PC publica "foe" = sessão|cena|mortos|dano, com o dano TOTAL que já causou em cada inimigo.
+    // Os outros aplicam só a diferença, então perder uma leitura não duplica nem perde dano.
+    static readonly FieldInfo EnemyHp=AccessTools.Field(typeof(HealthManager),"hp");
+    static readonly MethodInfo EnemyDead=AccessTools.Method(typeof(HealthManager),"GetIsDead");
+    static readonly MethodInfo EnemyDie=typeof(HealthManager).GetMethods(F).FirstOrDefault(m=>m.Name=="Die" && m.GetParameters().Length==3);
+    readonly Dictionary<HealthManager,string> enemyIds=new Dictionary<HealthManager,string>();
+    readonly Dictionary<string,HealthManager> enemiesById=new Dictionary<string,HealthManager>();
+    readonly Dictionary<string,int> dealt=new Dictionary<string,int>();
+    readonly Dictionary<string,int> appliedDamage=new Dictionary<string,int>();
+    readonly HashSet<string> kills=new HashSet<string>();
+    string foeScene="";float refreshEnemies;bool applyingRemote;
+    bool EnemySyncLive(){return active && enteredWorld && !waitingWorld && !exiting && bot==null && others.Length>0;}
+    string EnemyId(HealthManager hm){
+        string id;if(enemyIds.TryGetValue(hm,out id))return id;
+        string path="";for(Transform t=hm.transform;t!=null;t=t.parent)path="/"+t.name+(t.parent?"["+t.GetSiblingIndex()+"]":"")+path;
+        id=Hash(path).Substring(0,12);enemyIds[hm]=id;enemiesById[id]=hm;return id;
+    }
+    static bool IsDead(HealthManager hm){return EnemyDead!=null && (bool)EnemyDead.Invoke(hm,null);}
+    static int Hp(HealthManager hm){return EnemyHp==null?0:(int)EnemyHp.GetValue(hm);}
+    static void HitBefore(HealthManager __instance,out int __state){__state=Hp(__instance);}
+    static void HitAfter(HealthManager __instance,int __state){
+        if(d==null || d.applyingRemote || !d.EnemySyncLive())return;
+        int delta=__state-Hp(__instance);if(delta<=0)return;
+        string id=d.EnemyId(__instance);int total;d.dealt.TryGetValue(id,out total);d.dealt[id]=total+delta;
+    }
+    static void EnemyDied(HealthManager __instance){
+        if(d==null || d.applyingRemote || !d.EnemySyncLive())return;
+        d.kills.Add(d.EnemyId(__instance));
+    }
+    void InstallEnemies(Harmony h){
+        Hook(h,typeof(HealthManager),"TakeDamage","HitBefore","HitAfter");
+        Hook(h,typeof(HealthManager),"Die",null,"EnemyDied");
+        Hook(h,typeof(BattleScene),"LockInBattle","HoldBattle",null);
+        Hook(h,typeof(BattleScene),"StartBattle","HoldBattle",null);
+        var title=AccessTools.TypeByName("HutongGames.PlayMaker.Actions.DisplayBossTitle");
+        if(title!=null)Hook(h,title,"OnEnter",null,"BossTitleShown");
+    }
+    void ResetEnemies(string scene){
+        foeScene=scene;enemyIds.Clear();enemiesById.Clear();dealt.Clear();appliedDamage.Clear();kills.Clear();refreshEnemies=0;
+    }
+    void SyncEnemies(float now){
+        var gm=GameManager.instance;
+        if(!EnemySyncLive() || !gm || !gm.IsGameplayScene() || gm.IsInSceneTransition)return;
+        if(gm.sceneName!=foeScene)ResetEnemies(gm.sceneName);
+        // Publica o que este PC fez.
+        var text=new StringBuilder(session+"|"+foeScene+"|");
+        text.Append(String.Join(",",kills.Take(80).ToArray())).Append('|');
+        text.Append(String.Join(",",dealt.Take(120).Select(x=>x.Key+"="+x.Value).ToArray()));
+        Send("foe",text.ToString());
+        // Aplica o que os outros fizeram nesta mesma cena.
+        if(now>=refreshEnemies){
+            refreshEnemies=now+2;
+            foreach(var hm in UnityEngine.Object.FindObjectsByType<HealthManager>(FindObjectsSortMode.None))if(hm && hm.gameObject.scene.name==foeScene)EnemyId(hm);
+        }
+        foreach(var sender in others){
+            var f=Read(sender,"foe").Split('|');
+            if(f.Length!=4 || f[0]!=session || f[1]!=foeScene)continue;
+            foreach(var pair in f[3].Split(',')){
+                int cut=pair.IndexOf('=');int total;if(cut<=0 || !Int32.TryParse(pair.Substring(cut+1),out total))continue;
+                string id=pair.Substring(0,cut),key=sender.m_SteamID+"/"+id;int done;appliedDamage.TryGetValue(key,out done);
+                HealthManager hm;if(total<=done || !enemiesById.TryGetValue(id,out hm) || !hm || IsDead(hm) || EnemyHp==null)continue;
+                appliedDamage[key]=total;
+                EnemyHp.SetValue(hm,Math.Max(1,Hp(hm)-(total-done)));
+            }
+            foreach(var id in f[2].Split(',')){
+                HealthManager hm;if(id.Length==0 || !enemiesById.TryGetValue(id,out hm) || !hm || !hm.gameObject.activeInHierarchy || IsDead(hm) || EnemyDie==null)continue;
+                var p=EnemyDie.GetParameters();
+                applyingRemote=true;
+                try{EnemyDie.Invoke(hm,new object[]{null,Activator.CreateInstance(p[1].ParameterType),true});}
+                catch(Exception e){Diag("AVISO","inimigo.falha",e.GetBaseException().Message);}
+                finally{applyingRemote=false;}
+            }
+        }
+    }
+
+    // ── Lutas só começam com o grupo inteiro na cena ───────────────────────
+    sealed class HeldBattle{public BattleScene arena;public MethodBase method;}
+    readonly List<HeldBattle> heldBattles=new List<HeldBattle>();
+    bool releasingBattles,bossHolding;float bossScale=1,nextFightNotice;
+    bool WholeGroupHere(string scene){return InScene(scene).Length>=others.Length;}
+    bool FightWaitLive(){return active && enteredWorld && !waitingWorld && !exiting && others.Length>0;}
+    static bool HoldBattle(BattleScene __instance,MethodBase __originalMethod){
+        if(d==null || d.releasingBattles || !d.FightWaitLive() || d.gateSkip || d.WholeGroupHere(__instance.gameObject.scene.name))return true;
+        if(!d.heldBattles.Any(x=>x.arena==__instance && x.method==__originalMethod)){
+            if(d.heldBattles.Count==0 && !d.bossHolding)d.FightHoldStarted();
+            d.heldBattles.Add(new HeldBattle{arena=__instance,method=__originalMethod});
+        }
+        return false;
+    }
+    // Chefes controlados por FSM: quando o nome do chefe aparece, o jogo congela para este jogador até o grupo chegar.
+    static void BossTitleShown(){
+        var gm=GameManager.instance;
+        if(d==null || d.bossHolding || !d.FightWaitLive() || d.gateSkip || !gm || d.WholeGroupHere(gm.sceneName))return;
+        if(d.heldBattles.Count==0)d.FightHoldStarted();
+        d.bossHolding=true;if(Time.timeScale>0){d.bossScale=Time.timeScale;Time.timeScale=0;}
+    }
+    void FightHoldStarted(){
+        if(gatesWaiting==0){gateSince=Time.realtimeSinceStartup;gateSkip=false;}
+        nextFightNotice=0;Diag("INFO","luta.espera","Luta aguardando o grupo.");
+    }
+    void ReleaseBossHold(){if(bossHolding && Time.timeScale==0)Time.timeScale=bossScale;bossHolding=false;}
+    void ReleaseFights(){
+        ReleaseBossHold();
+        var held=heldBattles.ToArray();heldBattles.Clear();
+        releasingBattles=true;
+        try{foreach(var item in held)if(item.arena)try{item.method.Invoke(item.arena,null);}catch(Exception e){Diag("AVISO","luta.falha",e.GetBaseException().Message);}}
+        finally{releasingBattles=false;}
+        if(gatesWaiting==0)gateSkip=false;
+    }
+    bool FightWaiting(){return heldBattles.Count>0 || bossHolding;}
+    void TickFights(float now){
+        if(!FightWaiting())return;
+        heldBattles.RemoveAll(x=>!x.arena);
+        var gm=GameManager.instance;
+        if(!FightWaitLive() || !gm){ReleaseBossHold();heldBattles.Clear();return;}
+        if(!bossHolding && heldBattles.Count==0)return;
+        if(paused)return;
+        int here=InScene(gm.sceneName).Length+1,total=others.Length+1;
+        if(here>=total || gateSkip){Diag("INFO","luta.inicio","presentes="+here+"/"+total+" manual="+gateSkip);ReleaseFights();Tell("Todos chegaram. Que comece a luta!");return;}
+        if(now>=nextFightNotice){nextFightNotice=now+3;Tell(String.Format(L("Aguardando o grupo para a luta: {0}/{1}"),here,total));}
+    }
+
     void OnDestroy(){
-        MenuInput(false);StopDiagnostics();ResumeClock();ReleaseWorld();RestoreName();
+        MenuInput(false);StopDiagnostics();ResumeClock();ReleaseWorld();ReleaseBossHold();RestoreName();
         ClearMapPins();
 
         if(pinSprite)Destroy(pinSprite);if(pinTexture)Destroy(pinTexture);

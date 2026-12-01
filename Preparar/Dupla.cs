@@ -12,11 +12,11 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-[assembly: AssemblyVersion("1.10.1.0")]
+[assembly: AssemblyVersion("1.11.0.0")]
 
 // All Steam and Unity operations run on the main thread.
 [BepInDependency("com.XvX")]
-[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.10.1")]
+[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.11.0")]
 public sealed partial class Dupla : BaseUnityPlugin {
     static Dupla d;
     const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
@@ -411,7 +411,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         if(diagRepeated+diagExcess>0)Diag("INFO","log.resumo","repetidos="+diagRepeated+" excedentes="+diagExcess);
         diagSeen.Clear();diagWindow=now;diagCount=diagRepeated=diagExcess=0;
     }
-    void OnApplicationQuit(){quitting=true;if(bot!=null)CloseTest();ResumeClock();ReleaseWorld();FlushDiagnosticCounts(Time.realtimeSinceStartup);Diag("INFO","jogo.encerrando","Unity solicitou encerramento.");ResumeClock();StopDiagnostics();}
+    void OnApplicationQuit(){quitting=true;ReleaseBossHold();if(bot!=null)CloseTest();ResumeClock();ReleaseWorld();FlushDiagnosticCounts(Time.realtimeSinceStartup);Diag("INFO","jogo.encerrando","Unity solicitou encerramento.");ResumeClock();StopDiagnostics();}
     void Awake(){
         d=this;OpenDiagnostics();BindShortcuts();roomType=AccessTools.TypeByName("SilksongMultiplayer.RoomManager");if(roomType==null)throw new InvalidOperationException("XvX ausente");
         roomId=AccessTools.Field(roomType,"currentRoomID");
@@ -445,6 +445,8 @@ public sealed partial class Dupla : BaseUnityPlugin {
         foreach(var m in new[]{"Start","Skip"})Hook(h,typeof(CutsceneHelper),m,null,"Gate");
         Hook(h,typeof(InventoryWideMap),"UpdatePositions",null,"RememberWideMap");
         InstallArchive(h);
+        // A sincronização de inimigos e lutas é opcional: se um gancho falhar nesta versão do jogo, o resto do mod continua.
+        try{InstallEnemies(h);}catch(Exception e){Diag("ERRO","inimigos.instalacao",e.ToString());Logger.LogWarning("Sincronização de inimigos indisponível: "+e.GetBaseException().Message);}
         DuoRelay.Install(h);
         Logger.LogInfo("Campanha em dupla disponível.");
     }
@@ -593,6 +595,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         exitArmedUntil=0;
         if(acceptedOffer!="" && lobby.IsValid() && !active){var old=acceptedOffer.Split('|');if(old.Length==4)Send("decline18",old[3]);}
         if(lobby.IsValid()){try{Send("groupAck18","");Send("offer18","");Send("accept18","");Send("hello","");}catch(InvalidOperationException){}}
+        heldBattles.Clear();ReleaseBossHold();ResetEnemies("");
         gatesWaiting=0;gateSkip=false;skipBallot="";seenSkips.Clear();sequenceRuns.Clear();
         MenuInput(false);readyCount=0;acceptedOffer=offer="";waitingWorld=false;ResumeClock();ReleaseWorld();launch=null;active=hydrated=enteredWorld=exiting=false;slot=-1;campaign=pair=session=nonce=mode="";occurrences.Clear();
     }
@@ -678,7 +681,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     void ExitPair(){
         if(exiting)return;
         if(active && lobby.IsValid())try{if(SteamUser.BLoggedOn())Send("left171",session);}catch(InvalidOperationException){}
-        exitArmedUntil=0;waitingWorld=false;MenuInput(false);ResumeClock();ReleaseWorld();exiting=true;Tell("A sessão da dupla terminou. Voltando ao menu.");
+        exitArmedUntil=0;waitingWorld=false;MenuInput(false);ReleaseBossHold();ResumeClock();ReleaseWorld();exiting=true;Tell("A sessão da dupla terminou. Voltando ao menu.");
         if(GameManager.instance){GameManager.instance.ReturnToMainMenuNoSave();}if(!enteredWorld)Reset();
     }
     static bool GuardNew(GameManager __instance){bool ok=d.Allowed(__instance.profileID) && (d.active || !d.IdentitySafe());if(!ok)d.Tell("Confirme o novo jogo com a dupla no menu.");return ok;}
@@ -697,9 +700,32 @@ public sealed partial class Dupla : BaseUnityPlugin {
     static bool GuardWrite(int __0,Action<bool> __3){if(d.Allowed(__0) && (!d.active||!d.exiting && !d.paused))return true;if(__3!=null)__3(false);return false;}
     static void ClearSlot(int __0,ref Action<bool> __1){var p=d.LockPath(__0);var cb=__1;__1=delegate(bool ok){if(ok){if(File.Exists(p))File.Delete(p);d.displayedBindings.Remove(__0);d.RetireLegacySlot(__0);}if(cb!=null)cb(ok);};}
 
-    static bool Door(string key){return key.Length<=120 && new[]{"door","gate","hatch","trapdoor","shortcut"}.Any(x=>key.IndexOf(x,StringComparison.OrdinalIgnoreCase)>=0) && new[]{"close","lock","reset"}.All(x=>key.ToLowerInvariant().Replace("unlocked","").IndexOf(x,StringComparison.OrdinalIgnoreCase)<0);}
     static string Encode(string s){return Convert.ToBase64String(Encoding.UTF8.GetBytes(s));}
     int doorCursor;string doorScene="";
+    // Cenário compartilhado: qualquer objeto persistente da cena (portas, alavancas, paredes, pontes, atalhos),
+    // exceto coletáveis, que pertencem ao inventário de cada jogador.
+    static readonly string[] PrivateHints={"pickup","collect","shop","relic","quest","rosary","shard","memento","crest","tool","item"};
+    static bool Shareable(PersistentBoolItem o){
+        string id=o.GetId();if(String.IsNullOrEmpty(id) || id.Length>120)return false;
+        string low=id.ToLowerInvariant();if(PrivateHints.Any(h=>low.Contains(h)))return false;
+        foreach(var c in o.GetComponents<Component>()){
+            if(c==null)continue;string n=c.GetType().Name;
+            if(n.Contains("Pickup") || n.Contains("Collectable") || n.Contains("Shop"))return false;
+        }
+        return true;
+    }
+    static readonly MethodInfo BoolOverride=AccessTools.Method(typeof(PersistentBoolItem),"SetValueOverride",new[]{typeof(bool)});
+    static readonly MethodInfo GateOpen=typeof(Gate).GetMethod("Open",F,null,Type.EmptyTypes,null);
+    // Abre o objeto na frente de quem já está na sala, sem precisar recarregar a cena.
+    void OpenLive(PersistentBoolItem obj){
+        try{
+            if(BoolOverride!=null)BoolOverride.Invoke(obj,new object[]{true});
+            var gate=obj.GetComponent<Gate>();if(gate && GateOpen!=null)GateOpen.Invoke(gate,null);
+            if(BoolOverride==null){var start=AccessTools.Method(typeof(PersistentBoolItem).BaseType,"Start");if(start!=null)start.Invoke(obj,null);}
+            Diag("INFO","cenario.aberto","Objeto aberto pelo grupo.");
+        }catch(Exception e){Diag("AVISO","cenario.falha",e.GetBaseException().Message);}
+    }
+    readonly HashSet<string> liveIds=new HashSet<string>();
     int liveScene=-1;float refreshObjects;PersistentBoolItem[] liveDoors=new PersistentBoolItem[0];
     void SyncWorld(){
         var pd=PlayerData.instance;if(pd==null)return;
@@ -720,7 +746,8 @@ public sealed partial class Dupla : BaseUnityPlugin {
         string key="door"+Hash(scene).Substring(0,12);
         if(liveScene!=SceneManager.GetActiveScene().handle || Time.realtimeSinceStartup>=refreshObjects){
             liveScene=SceneManager.GetActiveScene().handle;refreshObjects=Time.realtimeSinceStartup+5;
-            liveDoors=UnityEngine.Object.FindObjectsByType<PersistentBoolItem>(FindObjectsSortMode.None).Where(o=>o.gameObject.scene.handle==liveScene && !o.GetIsSemiPersistent() && !String.IsNullOrEmpty(o.GetId()) && Door(o.GetId())).ToArray();
+            liveDoors=UnityEngine.Object.FindObjectsByType<PersistentBoolItem>(FindObjectsSortMode.None).Where(o=>o.gameObject.scene.handle==liveScene && !o.GetIsSemiPersistent() && Shareable(o)).ToArray();
+            liveIds.Clear();foreach(var o in liveDoors)liveIds.Add(o.GetId());
         }
         foreach(var obj in liveDoors){
             if(!obj || !obj.isActiveAndEnabled || !obj.GetCurrentValue())continue;
@@ -732,21 +759,17 @@ public sealed partial class Dupla : BaseUnityPlugin {
         if(incoming.StartsWith(session+"|")){
             foreach(var encoded in incoming.Substring(33).Split(',')){if(encoded.Length==0||encoded.Length>640)continue;
                 string id;try{id=Encoding.UTF8.GetString(Convert.FromBase64String(encoded));}catch(FormatException){continue;}
-                if(!Door(id))continue;object item=table==null?null:table[id];
+                if(!liveIds.Contains(id))continue;object item=table==null?null:table[id];
                 if(item==null || !(bool)item.GetType().GetField("Value").GetValue(item)){
                     WriteRow(SceneData.instance,scene,id);
-                    foreach(var obj in liveDoors)if(obj && obj.GetId()==id && !obj.GetCurrentValue()){
-                        // Reuse the normal persistent-object loader to apply its FSM and callbacks.
-                        var start=AccessTools.Method(typeof(PersistentBoolItem).BaseType,"Start");
-                        if(start!=null)start.Invoke(obj,null);
-                    }
+                    foreach(var obj in liveDoors)if(obj && obj.GetId()==id && !obj.GetCurrentValue())OpenLive(obj);
                 }
             }
         }
         }
         table=map[scene] as IDictionary;var ids=new List<string>();
         if(table!=null)foreach(DictionaryEntry e in table){string id=e.Key as string;object item=e.Value;
-            if(id!=null && Door(id) && !(bool)item.GetType().GetField("IsSemiPersistent").GetValue(item) && (bool)item.GetType().GetField("Value").GetValue(item))ids.Add(Encode(id));}
+            if(id!=null && liveIds.Contains(id) && !(bool)item.GetType().GetField("IsSemiPersistent").GetValue(item) && (bool)item.GetType().GetField("Value").GetValue(item))ids.Add(Encode(id));}
         ids.Sort(StringComparer.Ordinal);
         if(scene!=doorScene || doorCursor>=ids.Count){doorScene=scene;doorCursor=0;}
         var pageData=new StringBuilder();
@@ -820,7 +843,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         }
     }
     int gatesWaiting;float gateSince;bool gateSkip;
-    bool GateSkipVisible(){return gatesWaiting>0 && active && !paused && !exiting && Time.realtimeSinceStartup-gateSince>3;}
+    bool GateSkipVisible(){return (gatesWaiting>0 || FightWaiting()) && active && !paused && !exiting && Time.realtimeSinceStartup-gateSince>3;}
     IEnumerator WaitForBoth(IEnumerator original,Component sequenceOwner,string key,int count,string current){
         string channel="v"+key.Substring(0,16),ticket=current+"."+count;
         uint start=0;float last=-10,nextCheck=0,waited=0;const string gateNotice="Aguardando a dupla chegar à mesma sequência…";
