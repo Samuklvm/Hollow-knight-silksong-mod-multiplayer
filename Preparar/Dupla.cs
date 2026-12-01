@@ -12,11 +12,11 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-[assembly: AssemblyVersion("1.9.2.0")]
+[assembly: AssemblyVersion("1.9.3.0")]
 
 // All Steam and Unity operations run on the main thread.
 [BepInDependency("com.XvX")]
-[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.9.2")]
+[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.9.3")]
 public sealed partial class Dupla : BaseUnityPlugin {
     static Dupla d;
     const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
