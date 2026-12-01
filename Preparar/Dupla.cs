@@ -12,11 +12,11 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-[assembly: AssemblyVersion("1.9.1.0")]
+[assembly: AssemblyVersion("1.9.2.0")]
 
 // All Steam and Unity operations run on the main thread.
 [BepInDependency("com.XvX")]
-[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.9.1")]
+[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.9.2")]
 public sealed partial class Dupla : BaseUnityPlugin {
     static Dupla d;
     const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
@@ -44,6 +44,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     void Tell(string s){if(s!=notice || Time.realtimeSinceStartup>=expires)noticeSince=Time.realtimeSinceStartup;notice=s;expires=Time.realtimeSinceStartup+7;}
     sealed class AvatarLabel{
         public Component partnerAvatar;
+        public SpriteRenderer body;
         public CSteamID avatarOwner;
         public string avatarName;
         public float nextNameLookup;
@@ -70,6 +71,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         if(!active || exiting || paused || waitingWorld || !label.partnerAvatar || !roster.Contains(label.avatarOwner) ||
             !label.partnerAvatar.gameObject.activeInHierarchy || avatarScene==null ||
             (string)avatarScene.GetValue(label.partnerAvatar)!=SceneManager.GetActiveScene().name){label.RestoreName();return;}
+        SceneCompanion proxy;if(companions.TryGetValue(label.avatarOwner,out proxy) && proxy.body && proxy.body.enabled){label.RestoreName();return;}
         var camera=Camera.main;if(!camera){label.RestoreName();return;}
         var point=camera.WorldToViewportPoint(label.partnerAvatar.transform.position+Vector3.up*1.65f);
         if(point.z<=0 || point.x<0 || point.x>1 || point.y<0 || point.y>1){label.RestoreName();return;}
@@ -94,6 +96,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     void OnGUI(){
         if(quitting)return;
         DrawPartnerName();
+        DrawCompanionNames();
         DrawCampaignUI();
         if(BotControlsVisible())DrawBotControls();
     }
@@ -416,7 +419,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         }
         var h=new Harmony("br.xvx.dupla");
         InstallTitle(h);
-        var avatar=roomType.Assembly.GetType("SilksongMultiplayer.PlayerAvatar");
+        var avatar=roomType.Assembly.GetType("SilksongMultiplayer.PlayerAvatar")??roomType.Assembly.GetType("PlayerAvatar");
         if(avatar!=null){avatarScene=AccessTools.Field(avatar,"mapName");Hook(h,avatar,"Initialize",null,"AvatarReady");}
         Hook(h,typeof(UnityEngine.UI.SaveSlotButton),"OnSubmit","SubmitProfile",null);
         Hook(h,typeof(UIManager),"UIReturnToMainMenu","ReturnFromProfiles",null);
