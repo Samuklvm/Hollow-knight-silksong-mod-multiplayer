@@ -445,7 +445,8 @@ public sealed partial class Dupla : BaseUnityPlugin {
         foreach(var m in new[]{"Start","Skip"})Hook(h,typeof(CutsceneHelper),m,null,"Gate");
         Hook(h,typeof(InventoryWideMap),"UpdatePositions",null,"RememberWideMap");
         InstallArchive(h);
-        InstallEnemies(h);
+        // A sincronização de inimigos e lutas é opcional: se um gancho falhar nesta versão do jogo, o resto do mod continua.
+        try{InstallEnemies(h);}catch(Exception e){Diag("ERRO","inimigos.instalacao",e.ToString());Logger.LogWarning("Sincronização de inimigos indisponível: "+e.GetBaseException().Message);}
         DuoRelay.Install(h);
         Logger.LogInfo("Campanha em dupla disponível.");
     }
