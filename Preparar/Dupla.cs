@@ -12,11 +12,11 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-[assembly: AssemblyVersion("1.9.3.0")]
+[assembly: AssemblyVersion("1.10.0.0")]
 
 // All Steam and Unity operations run on the main thread.
 [BepInDependency("com.XvX")]
-[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.9.3")]
+[BepInPlugin("br.xvx.dupla", "Campanhas cooperativas", "1.10.0")]
 public sealed partial class Dupla : BaseUnityPlugin {
     static Dupla d;
     const string Prefix="xvxduo1_", Marker="__XvXDuo_v1";
@@ -27,7 +27,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     string pair="", nonce="", mode="", campaign="", session="", notice="";
     int slot=-1;
     bool active, hydrated, invoking, enteredWorld, exiting;
-    float poll, nextScan, expires, nextPulse, seenPulseAt;
+    float poll, nextScan, expires, nextPulse, seenPulseAt, nextHandback;
     float interrupted=-1,oldScale;bool paused;
     void ResumeClock(){if(paused && Time.timeScale==0)Time.timeScale=oldScale;paused=false;interrupted=-1;}
     Action launch;
@@ -97,6 +97,8 @@ public sealed partial class Dupla : BaseUnityPlugin {
         if(quitting)return;
         DrawPartnerName();
         DrawCompanionNames();
+        DrawPings();
+        DrawGroupPanel();
         DrawCampaignUI();
         if(BotControlsVisible())DrawBotControls();
     }
@@ -105,7 +107,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     GUIStyle botButtonStyle;
     bool BotControlsVisible(){return bot!=null && active && enteredWorld && !exiting && (!waitingWorld || paused);}
     void UpdateBotCursor(){
-        if(!BotControlsVisible()){ReleaseBotCursor();return;}
+        if(!BotControlsVisible() && !GateSkipVisible()){ReleaseBotCursor();return;}
         if(!botCursorOwned){
             previousCursorVisible=Cursor.visible;
             previousCursorLock=Cursor.lockState;
@@ -198,11 +200,11 @@ public sealed partial class Dupla : BaseUnityPlugin {
             if(key=="groupAck18" && value==agreement){Write(botSocket,key,agreement);return;}
             if(key=="map"){
                 var fields=value.Split('|');float x;
-                if(fields.Length==7 && MapNumber(fields[3],out x)){
+                if(fields.Length>=7 && MapNumber(fields[3],out x)){
                     fields[3]=(x+3f).ToString("R",MapCulture);value=String.Join("|",fields);
                 }
             }
-            if(key=="map" || key=="flags" || key.StartsWith("door") || key.StartsWith("v"))Write(botSocket,key,value);
+            if(key=="map" || key=="ping" || key=="skip" || key=="flags" || key.StartsWith("door") || key.StartsWith("v"))Write(botSocket,key,value);
         }
         public void Tick(float now){
             if(offline)return;
@@ -339,6 +341,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
                 GUI.color=new Color(.035f,.045f,.065f,.87f*fade);GUI.DrawTexture(new Rect(x,y,w,h),Texture2D.whiteTexture);GUI.color=old;
                 GUI.color=new Color(old.r,old.g,old.b,old.a*fade);GUI.Label(new Rect(x+10,y,w-20,h),msg,style);GUI.color=old;
                 if(paused && GUI.Button(new Rect(x+w*.25f,y+h+4,w*.5f,32),L(exitArmedUntil>clock?"Confirmar":"Sair da campanha")))RequestGameplayExit();
+                else if(!paused && GateSkipVisible() && GUI.Button(new Rect(x+w*.25f,y+h+4,w*.5f,32),L("Seguir sem o grupo")))gateSkip=true;
             }
         }finally{GUI.skin.font=oldFont;GUI.color=old;}
     }
@@ -410,7 +413,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
     }
     void OnApplicationQuit(){quitting=true;if(bot!=null)CloseTest();ResumeClock();ReleaseWorld();FlushDiagnosticCounts(Time.realtimeSinceStartup);Diag("INFO","jogo.encerrando","Unity solicitou encerramento.");ResumeClock();StopDiagnostics();}
     void Awake(){
-        d=this;OpenDiagnostics();roomType=AccessTools.TypeByName("SilksongMultiplayer.RoomManager");if(roomType==null)throw new InvalidOperationException("XvX ausente");
+        d=this;OpenDiagnostics();BindShortcuts();roomType=AccessTools.TypeByName("SilksongMultiplayer.RoomManager");if(roomType==null)throw new InvalidOperationException("XvX ausente");
         roomId=AccessTools.Field(roomType,"currentRoomID");
         using(var flagsReader=new StreamReader(typeof(Dupla).Assembly.GetManifestResourceStream("DuoFlags.txt")))
         while(!flagsReader.EndOfStream){
@@ -438,7 +441,8 @@ public sealed partial class Dupla : BaseUnityPlugin {
         Hook(h,typeof(GameManager),"SaveGameData","GuardWrite",null);
         Hook(h,typeof(GameManager),"ClearSaveFile","ClearSlot",null);
         foreach(var method in new[]{"StartVideo","Skip"})Hook(h,typeof(CinematicPlayer),method,null,"Gate");
-        foreach(var t in new[]{typeof(CutsceneHelper),typeof(FastTravelCutscene)})foreach(var m in new[]{"Start","Skip"})Hook(h,t,m,null,"Gate");
+        // FastTravelCutscene fica fora: viajar de Sino é uma ação individual e travava quem viajava sozinho.
+        foreach(var m in new[]{"Start","Skip"})Hook(h,typeof(CutsceneHelper),m,null,"Gate");
         Hook(h,typeof(InventoryWideMap),"UpdatePositions",null,"RememberWideMap");
         InstallArchive(h);
         DuoRelay.Install(h);
@@ -589,6 +593,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
         exitArmedUntil=0;
         if(acceptedOffer!="" && lobby.IsValid() && !active){var old=acceptedOffer.Split('|');if(old.Length==4)Send("decline18",old[3]);}
         if(lobby.IsValid()){try{Send("groupAck18","");Send("offer18","");Send("accept18","");Send("hello","");}catch(InvalidOperationException){}}
+        gatesWaiting=0;gateSkip=false;skipBallot="";seenSkips.Clear();sequenceRuns.Clear();
         MenuInput(false);readyCount=0;acceptedOffer=offer="";waitingWorld=false;ResumeClock();ReleaseWorld();launch=null;active=hydrated=enteredWorld=exiting=false;slot=-1;campaign=pair=session=nonce=mode="";occurrences.Clear();
     }
     void Update(){
@@ -599,6 +604,7 @@ public sealed partial class Dupla : BaseUnityPlugin {
             if(Input.GetKeyDown(KeyCode.F10))LogBotTraffic();
         }
         UpdateBotCursor();
+        UpdatePresenceKeys(Time.realtimeSinceStartup);
         if(active && !exiting && (paused || holdingWorld) && (Input.GetKeyDown(KeyCode.Escape)||Input.GetKeyDown(KeyCode.JoystickButton1)))RequestGameplayExit();
         MenuInput(HasModal() && SceneManager.GetActiveScene().name=="Menu_Title");
         if(offer!="" && (Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.JoystickButton0)))ReplyOffer(true);
@@ -631,6 +637,13 @@ public sealed partial class Dupla : BaseUnityPlugin {
             else if(enteredWorld){Reset();return;}
             if(exiting)return;
             bool partner=Partner();
+            // Se o anfitrião caiu, a Steam passou a sala para outro membro. Quando ele voltar, devolve a liderança.
+            if(!partner && bot==null && now>=nextHandback && lobby==campaignLobby && lobby.IsValid() && owner==self && self!=campaignHost){
+                nextHandback=now+3;
+                for(int i=0;i<SteamMatchmaking.GetNumLobbyMembers(lobby);i++)if(SteamMatchmaking.GetLobbyMemberByIndex(lobby,i)==campaignHost){
+                    if(SteamMatchmaking.SetLobbyOwner(lobby,campaignHost))Diag("INFO","sala.lideranca","Liderança devolvida ao anfitrião da campanha.");break;
+                }
+            }
             // A missing member may rejoin. Only the exact roster can resume this save.
             if((!partner || now-seenPulseAt>8) && lobby==campaignLobby && lobby.IsValid() && SteamUser.BLoggedOn() && Pair()==pair){
                 // Reannounce the current handshake if the original peer rejoins the lobby.
@@ -747,38 +760,111 @@ public sealed partial class Dupla : BaseUnityPlugin {
     static void Gate(Component __instance,MethodBase __originalMethod,ref IEnumerator __result){
         if(!d.active||__result==null)return;
         string path="";for(Transform t=__instance.transform;t!=null;t=t.parent)path="/"+t.name+(t.parent?"["+t.GetSiblingIndex()+"]":"")+path;
+        string sequence=Hash(__instance.gameObject.scene.name+path+__originalMethod.DeclaringType.FullName);
+        if(__originalMethod.Name=="Skip"){
+            // Pular é uma votação: só pula quando todos na mesma cena votarem.
+            int run;d.sequenceRuns.TryGetValue(sequence,out run);
+            __result=d.SkipVote(__result,__instance,sequence.Substring(0,16)+"."+run,d.session);return;
+        }
         string key=Hash(__instance.gameObject.scene.name+path+__originalMethod.DeclaringType.FullName+"."+__originalMethod.Name);
-        int n;d.occurrences.TryGetValue(key,out n);d.occurrences[key]=++n;
+        int n;d.occurrences.TryGetValue(key,out n);d.occurrences[key]=++n;d.sequenceRuns[sequence]=n;
         __result=d.WaitForBoth(__result,__instance,key,n,d.session);
     }
-    IEnumerator WaitForBoth(IEnumerator original,Component sequenceOwner,string key,int count,string current){
-        string channel="v"+key.Substring(0,16),ticket=current+"."+count;
-        bool host=Host();uint start=0;float last=-10,nextCheck=0;const string gateNotice="Aguardando a dupla chegar à mesma sequência…";
+    // Uma cutscene espera no máximo isto pelos jogadores da mesma cena (pausas de rede não contam).
+    const float GateWait=25f;
+    readonly Dictionary<string,int> sequenceRuns=new Dictionary<string,int>();
+    // Parceiros cujo último relatório de posição está nesta cena. Funciona para 2 a 4 jogadores.
+    CSteamID[] InScene(string scene){
+        return others.Where(id=>{var f=Read(id,"map").Split('|');return f.Length>=3 && f[0]==session && f[2]==scene;}).ToArray();
+    }
+    // Quem propõe o horário de início: o menor SteamID entre os presentes, então não depende do anfitrião estar ali.
+    CSteamID Leader(CSteamID[] group){var leader=self;foreach(var id in group)if(id.m_SteamID<leader.m_SteamID)leader=id;return leader;}
+    string skipBallot="";int skipVoters,skipTotal;
+    readonly Dictionary<CSteamID,string> seenSkips=new Dictionary<CSteamID,string>();
+    IEnumerator SkipVote(IEnumerator original,Component sequenceOwner,string sequence,string current){
+        string scene=sequenceOwner.gameObject.scene.name,ballot=current+"|"+sequence;
+        if(skipBallot==ballot){var again=original as IDisposable;if(again!=null)again.Dispose();yield break;} // voto já registrado
+        skipBallot=ballot;bool passed=false;int shown=-1;float nextCheck=0;
         try{
             while(active && !exiting && session==current && sequenceOwner){
                 float clock=Time.realtimeSinceStartup;
                 if(paused || waitingWorld || clock<nextCheck){yield return null;continue;}
                 nextCheck=clock+.2f;
-                if(!Partner()){yield return null;continue;}
-                Send(channel,ticket+"|"+start);
-                var votes=others.Select(id=>Read(id,channel)).ToArray();
-                if(votes.All(v=>v.StartsWith(ticket+"|",StringComparison.Ordinal))){
-                    uint now=bot!=null?(uint)Time.realtimeSinceStartup:SteamUtils.GetServerRealTime();
-                    if(host && start==0)start=now+3;
-                    if(!host){var hostVote=Read(this.owner,channel).Split('|');uint proposal;
-                        if(hostVote.Length==2 && hostVote[0]==ticket && UInt32.TryParse(hostVote[1],out proposal))start=proposal;}
-                    Send(channel,ticket+"|"+start);
-                    if(start!=0 && votes.All(v=>v==ticket+"|"+start) && now>=start)break;
-                }
-                if(Time.realtimeSinceStartup-last>4){Tell("Aguardando a dupla chegar à mesma sequência…");last=Time.realtimeSinceStartup;}
+                Send("skip",ballot);
+                var group=InScene(scene);
+                skipTotal=group.Length+1;skipVoters=1+group.Count(id=>Read(id,"skip")==ballot);
+                if(skipVoters>=skipTotal){passed=true;break;}
+                if(skipVoters!=shown){shown=skipVoters;Tell(String.Format(L("Pular cena: {0}/{1} votos"),skipVoters,skipTotal));}
                 yield return null;
             }
-            if(notice==gateNotice)expires=0;
+            if(!passed)yield break;
+            Diag("INFO","sequencia.pulada","votos="+skipVoters+"/"+skipTotal);
             while(active && !exiting && current==session && sequenceOwner){
                 if(paused || waitingWorld){yield return null;continue;}
                 if(!original.MoveNext())break;
                 yield return original.Current;
             }
-        }finally{var disposable=original as IDisposable;if(disposable!=null)disposable.Dispose();}
+        }finally{
+            // O voto aprovado fica publicado para quem ainda não leu; um voto abandonado é retirado.
+            if(skipBallot==ballot){skipBallot="";if(!passed)try{Send("skip","");}catch(InvalidOperationException){}}
+            var disposable=original as IDisposable;if(disposable!=null)disposable.Dispose();
+        }
+    }
+    // Avisa quem ainda está assistindo que alguém votou para pular.
+    void ReceiveSkipVotes(){
+        foreach(var id in others){
+            string value=Read(id,"skip"),old;
+            bool known=seenSkips.TryGetValue(id,out old);seenSkips[id]=value;
+            if(!known || value==old || value=="" || value==skipBallot || !value.StartsWith(session+"|",StringComparison.Ordinal))continue;
+            Tell(String.Format(L("{0} votou para pular a cena"),bot!=null?"Bot":PeerName(id.ToString())));
+        }
+    }
+    int gatesWaiting;float gateSince;bool gateSkip;
+    bool GateSkipVisible(){return gatesWaiting>0 && active && !paused && !exiting && Time.realtimeSinceStartup-gateSince>3;}
+    IEnumerator WaitForBoth(IEnumerator original,Component sequenceOwner,string key,int count,string current){
+        string channel="v"+key.Substring(0,16),ticket=current+"."+count;
+        uint start=0;float last=-10,nextCheck=0,waited=0;const string gateNotice="Aguardando a dupla chegar à mesma sequência…";
+        string scene=sequenceOwner.gameObject.scene.name;bool counted=true;
+        if(gatesWaiting++==0){gateSince=Time.realtimeSinceStartup;gateSkip=false;}
+        try{
+            while(active && !exiting && session==current && sequenceOwner){
+                float clock=Time.realtimeSinceStartup;
+                if(paused || waitingWorld){yield return null;continue;}
+                waited+=Time.unscaledDeltaTime;
+                if(gateSkip || waited>=GateWait){
+                    Diag("AVISO","sequencia.solo","segundos="+waited.ToString("F1")+" manual="+gateSkip);
+                    Tell("Sequência liberada sem o grupo.");break;
+                }
+                if(clock<nextCheck){yield return null;continue;}
+                nextCheck=clock+.2f;
+                if(!Partner()){yield return null;continue;}
+                Send(channel,ticket+"|"+start);
+                // Só espera quem está nesta cena. Um parceiro em outra área não segura a cutscene.
+                var group=InScene(scene);
+                if(group.Length==0){if(waited>1.5f)break;yield return null;continue;}
+                var votes=group.Select(id=>Read(id,channel)).ToArray();
+                if(votes.All(v=>v.StartsWith(ticket+"|",StringComparison.Ordinal))){
+                    uint now=bot!=null?(uint)Time.realtimeSinceStartup:SteamUtils.GetServerRealTime();
+                    var leader=Leader(group);
+                    if(leader==self){if(start==0)start=now+3;}
+                    else{var leaderVote=Read(leader,channel).Split('|');uint proposal;
+                        if(leaderVote.Length==2 && leaderVote[0]==ticket && UInt32.TryParse(leaderVote[1],out proposal))start=proposal;}
+                    Send(channel,ticket+"|"+start);
+                    if(start!=0 && votes.All(v=>v==ticket+"|"+start) && now>=start)break;
+                }
+                if(Time.realtimeSinceStartup-last>4){Tell(gateNotice);last=Time.realtimeSinceStartup;}
+                yield return null;
+            }
+            if(notice==gateNotice)expires=0;
+            counted=false;if(--gatesWaiting<=0){gatesWaiting=0;gateSkip=false;}
+            while(active && !exiting && current==session && sequenceOwner){
+                if(paused || waitingWorld){yield return null;continue;}
+                if(!original.MoveNext())break;
+                yield return original.Current;
+            }
+        }finally{
+            if(counted && --gatesWaiting<=0){gatesWaiting=0;gateSkip=false;}
+            var disposable=original as IDisposable;if(disposable!=null)disposable.Dispose();
+        }
     }
 }
