@@ -318,7 +318,9 @@ public sealed partial class Dupla {
     int pingSequence;float nextPingAllowed,nextGather;bool showPanel=true;
     const float PingSeconds=7f,GatherCooldown=20f;
     GUIStyle panelStyle;
-    static readonly PropertyInfo BodySpeed=AccessTools.Property(typeof(Rigidbody2D),"linearVelocity")??AccessTools.Property(typeof(Rigidbody2D),"velocity");
+    // Rigidbody2D fica em UnityEngine.Physics2DModule, fora das referências fixas do atualizador. Acesso só por reflexão.
+    static readonly Type BodyType=AccessTools.TypeByName("UnityEngine.Rigidbody2D");
+    static readonly PropertyInfo BodySpeed=BodyType==null?null:(AccessTools.Property(BodyType,"linearVelocity")??AccessTools.Property(BodyType,"velocity"));
 
     bool InWorld(){
         var gm=GameManager.instance;
@@ -365,7 +367,7 @@ public sealed partial class Dupla {
         }
         if(best==null){Tell("Nenhum parceiro nesta área");return;}
         nextGather=now+GatherCooldown;
-        var body=hero.GetComponent<Rigidbody2D>();
+        var body=BodyType==null?null:hero.GetComponent(BodyType);
         if(body && BodySpeed!=null && BodySpeed.CanWrite)BodySpeed.SetValue(body,Vector2.zero,null);
         hero.transform.position=new Vector3(best.target.x,best.target.y,hero.transform.position.z);
         Diag("INFO","grupo.reunir","Jogador reunido ao parceiro.");
