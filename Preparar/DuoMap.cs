@@ -43,6 +43,95 @@ public sealed partial class Dupla {
         internal static readonly FieldInfo WideIcon = AccessTools.Field(typeof(InventoryWideMap),"compassIcon");
     }
 
+    // Only a visual proxy. It has no physics, combat or progression components.
+    sealed class SceneCompanion{
+        public SpriteRenderer body;
+        public Vector3 target;
+        public string scene,name;
+        public float sampleTime;
+        public void Hide(){if(body)body.enabled=false;}
+        public void Destroy(){if(body)UnityEngine.Object.Destroy(body.gameObject);}
+    }
+    readonly Dictionary<CSteamID,SceneCompanion> companions=new Dictionary<CSteamID,SceneCompanion>();
+    Texture2D mothTexture;
+    Sprite mothSprite;
+    Sprite CompanionSprite(){
+        if(mothSprite)return mothSprite;
+        const int size=64;
+        var pixels=new Color32[size*size];
+        for(int y=0;y<size;y++)for(int x=0;x<size;x++){
+            float u=Mathf.Abs((x-31.5f)/30f),v=(y-31.5f)/30f;
+            float wing=(u-.43f)*(u-.43f)/.16f+(v-.12f-u*.47f)*(v-.12f-u*.47f)/.10f;
+            float tail=(u-.28f)*(u-.28f)/.067f+(v+.20f+u*.30f)*(v+.20f+u*.30f)/.047f;
+            float core=u*u/.022f+v*v/.31f;
+            if(core<1)pixels[y*size+x]=new Color32(255,238,184,255);
+            else if(wing<1 || tail<1)pixels[y*size+x]=Mathf.Min(wing,tail)>.74f?
+                new Color32(30,84,102,255):new Color32(140,236,226,245);
+        }
+        mothTexture=new Texture2D(size,size,TextureFormat.RGBA32,false);
+        mothTexture.SetPixels32(pixels);mothTexture.Apply(false,true);
+        mothSprite=Sprite.Create(mothTexture,new Rect(0,0,size,size),new Vector2(.5f,.5f),36);
+        return mothSprite;
+    }
+    bool NativeBodyReady(CSteamID member,string scene,Vector3 target){
+        AvatarLabel label;
+        if(!labels.TryGetValue(member,out label) || !label.partnerAvatar || !label.partnerAvatar.gameObject.activeInHierarchy)return false;
+        if(avatarScene!=null && (string)avatarScene.GetValue(label.partnerAvatar)!=scene)return false;
+        if((label.partnerAvatar.transform.position-target).sqrMagnitude>144f)return false;
+        if(!label.body){
+            label.body=label.partnerAvatar.GetComponent<SpriteRenderer>();
+            if(!label.body){
+                foreach(var renderer in label.partnerAvatar.GetComponentsInChildren<SpriteRenderer>(false)){
+                    if(renderer.sprite && renderer.transform!=LegacyPinTransform(member,"compassIcon") &&
+                       renderer.transform!=LegacyPinTransform(member,"wideCompassIcon")){label.body=renderer;break;}
+                }
+            }
+        }
+        return label.body && label.body.sprite && label.body.enabled && !label.body.forceRenderingOff && label.body.color.a>.01f && label.body.isVisible;
+    }
+    Transform LegacyPinTransform(CSteamID member,string field){
+        var pin=LegacyPin(member,field);return pin?pin.transform:null;
+    }
+    void TrackCompanion(CSteamID member,string scene,float x,float y,float now){
+        SceneCompanion view;
+        if(!companions.TryGetValue(member,out view)){
+            view=new SceneCompanion();companions.Add(member,view);
+            view.name=bot!=null?"Bot":PeerName(member.ToString());
+        }
+        view.scene=scene;view.sampleTime=now;view.target=new Vector3(x,y,HeroController.instance.transform.position.z);
+    }
+    void RenderCompanions(float now){
+        var gm=GameManager.instance;
+        foreach(var item in companions){
+            var view=item.Value;
+            if(!gm || !HeroController.instance || gm.IsInSceneTransition || view.scene!=gm.sceneName ||
+               now-view.sampleTime>4 || bot!=null && bot.offline || NativeBodyReady(item.Key,view.scene,view.target)){view.Hide();continue;}
+            if(!view.body){
+                var obj=new GameObject("Multiplayer • "+view.name);
+                obj.layer=HeroController.instance.gameObject.layer;
+                view.body=obj.AddComponent<SpriteRenderer>();view.body.sprite=CompanionSprite();
+                var reference=HeroController.instance.GetComponentInChildren<Renderer>();
+                if(reference){view.body.sortingLayerID=reference.sortingLayerID;view.body.sortingOrder=Math.Min(32767,reference.sortingOrder+1);}
+                view.body.enabled=false;
+                Diag("INFO","avatar.visual","Representação de cena criada.");
+            }
+            Vector3 position=view.target+Vector3.up*(.35f+.12f*Mathf.Sin(now*4f));
+            view.body.transform.position=view.body.enabled?Vector3.Lerp(view.body.transform.position,position,1-Mathf.Exp(-12*Time.unscaledDeltaTime)):position;
+            view.body.enabled=true;
+        }
+    }
+    void DrawCompanionNames(){
+        if(!active || paused || exiting || waitingWorld || !Camera.main)return;
+        foreach(var view in companions.Values){
+            if(!view.body || !view.body.enabled)continue;
+            var point=Camera.main.WorldToViewportPoint(view.body.transform.position+Vector3.up*.94f);
+            if(point.z<=0 || point.x<0 || point.x>1 || point.y<0 || point.y>1)continue;
+            if(nameStyle==null)nameStyle=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,richText=false};
+            nameStyle.fontSize=Mathf.Clamp(Screen.height/57,13,23);
+            var rect=new Rect(point.x*Screen.width-110,(1-point.y)*Screen.height-26,220,28);
+            GUI.Label(rect,view.name,nameStyle);
+        }
+    }
     sealed class MapPin {
         public GameObject obj;
         SpriteRenderer[] original;
@@ -111,7 +200,7 @@ public sealed partial class Dupla {
     }
 
     void HideMapPins(){foreach(var pins in markers.Values)pins.Hide();}
-    void ClearMapPins(){foreach(var pins in markers.Values)pins.DestroyPins();markers.Clear();}
+    void ClearMapPins(){foreach(var view in companions.Values)view.Destroy();companions.Clear();foreach(var pins in markers.Values)pins.DestroyPins();markers.Clear();}
     GameObject LegacyPin(CSteamID member,string field){
         AvatarLabel label;if(!labels.TryGetValue(member,out label) || !label.partnerAvatar)return null;
         var f=AccessTools.Field(label.partnerAvatar.GetType(),field);
@@ -124,11 +213,12 @@ public sealed partial class Dupla {
             if(mapSession!=null){ClearMapPins();mapSession=null;}
             return;
         }
+        RenderCompanions(now);
         if(now<nextMapTick)return;
         nextMapTick=now+1f;
         try{
             var gm=GameManager.instance;
-            if(!gm || !Partner()){HideMapPins();return;}
+            if(!gm || !Partner()){foreach(var view in companions.Values){view.Hide();view.sampleTime=-100;}HideMapPins();return;}
             if(mapSession!=session){ClearMapPins();mapSession=session;}
             Send("map",LocalReport(gm));
             foreach(var member in others){
@@ -144,10 +234,17 @@ public sealed partial class Dupla {
             var report=Read(member,"map");
             // Require a new sample after joining or resuming, even if Steam cached an older one.
             if(report!=pins.previousReport){pins.freshReport=pins.previousReport!=null;pins.previousReport=report;pins.lastMapChange=now;}
-            if(!pins.freshReport || now-pins.lastMapChange>6 || !gm.IsGameplayScene() || gm.IsInSceneTransition || !gm.gameMap){pins.Hide();return;}
+            if(!pins.freshReport || now-pins.lastMapChange>6 || !gm.IsGameplayScene() || gm.IsInSceneTransition){pins.Hide();return;}
             var fields=report.Split('|');float x,y,w,h;
             if(fields.Length!=7 || fields[0]!=session || fields[2].Length==0 || !MapNumber(fields[3],out x) ||
                 !MapNumber(fields[4],out y) || !MapNumber(fields[5],out w) || !MapNumber(fields[6],out h) || w<=0 || h<=0){pins.Hide();return;}
+            if(fields[2]==gm.sceneName && HeroController.instance)
+                TrackCompanion(member,fields[2],x,y,pins.lastMapChange);
+            else{
+                SceneCompanion old;
+                if(companions.TryGetValue(member,out old)){old.Hide();old.scene=fields[2];}
+            }
+            if(!gm.gameMap){pins.Hide();return;}
             DrawPartner(member,pins,gm.gameMap,fields[2],new Vector2(x,y),new Vector2(w,h));
     }
     bool mapErrorReported;
@@ -177,6 +274,7 @@ public sealed partial class Dupla {
     void OnDestroy(){
         MenuInput(false);StopDiagnostics();ResumeClock();ReleaseWorld();RestoreName();
         ClearMapPins();
+        if(mothSprite)Destroy(mothSprite);if(mothTexture)Destroy(mothTexture);
         if(pinSprite)Destroy(pinSprite);if(pinTexture)Destroy(pinTexture);
     }
 }
